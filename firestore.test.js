@@ -334,12 +334,18 @@ test("1-to-1 Conversations & Messages: participants chat, receipts advance, thir
     })
   );
 
-  // Alice can delete her own message, Bob cannot delete Alice's message
+  // Third-party (Charlie) cannot delete messages or conversation; both participants can delete any message or conversation
   await assertFails(
+    charlieDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").delete()
+  );
+  await assertFails(
+    charlieDb.collection("conversations").doc(convId).delete()
+  );
+  await assertSucceeds(
     bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").delete()
   );
   await assertSucceeds(
-    aliceDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").delete()
+    aliceDb.collection("conversations").doc(convId).delete()
   );
 });
 
@@ -450,4 +456,10 @@ test("Calls: terminal state locking prevents mutating ENDED or REJECTED call", a
       updatedAt: pastDate(500),
     })
   );
+
+  // Outsider cannot delete call, participants can delete call from history
+  await seedApprovedUser(CHARLIE_UID, "charlie_x", "charlie@example.com");
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  await assertFails(charlieDb.collection("calls").doc("call_1").delete());
+  await assertSucceeds(bobDb.collection("calls").doc("call_1").delete());
 });

@@ -266,4 +266,43 @@ class CallRepository(
       Result.failure(e)
     }
   }
+
+  suspend fun deleteCall(callId: String): Result<Unit> {
+    val path = "calls/$callId"
+    return try {
+      requireUserId()
+      db.collection("calls").document(callId).delete().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteAllCallsForUser(): Result<Int> {
+    val path = "calls"
+    return try {
+      val uid = requireUserId()
+      val snap =
+        db.collection("calls")
+          .whereArrayContains("participantUids", uid)
+          .get()
+          .await()
+      val docs = snap.documents
+      if (docs.isEmpty()) return Result.success(0)
+      docs.chunked(400).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { doc -> batch.delete(doc.reference) }
+        batch.commit().await()
+      }
+      Result.success(docs.size)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, path)
+      Result.failure(e)
+    }
+  }
 }

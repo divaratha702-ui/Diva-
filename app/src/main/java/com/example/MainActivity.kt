@@ -415,7 +415,11 @@ private fun AuthenticatedChatgramRoot(
                   vm.deleteChatForMe(convId)
                   activePeerUid = null
                 },
-                onClearMyMessages = { vm.clearMyMessages(convId) },
+                onDeleteChatForEveryone = {
+                  vm.deleteConversationForEveryone(convId)
+                  activePeerUid = null
+                },
+                onClearMyMessages = { vm.deleteAllMessagesForEveryone(convId) },
                 onSaveCustomWallpaper = { uri ->
                   vm.saveCustomWallpaperFromUri(uri, "chat_$convId")
                 },
@@ -459,7 +463,14 @@ private fun AuthenticatedChatgramRoot(
                 onStartCall = { peer, type -> launchCallWithPermissions(peer, type) },
                 onClearChatForMe = { cId -> vm.clearChatForMe(cId) },
                 onDeleteChatForMe = { cId -> vm.deleteChatForMe(cId) },
-                onClearMyMessages = { convId -> vm.clearMyMessages(convId) },
+                onDeleteChatForEveryone = { cId -> vm.deleteConversationForEveryone(cId) },
+                onClearMyMessages = { convId -> vm.deleteAllMessagesForEveryone(convId) },
+                onDeleteAllChatsForMe = { vm.deleteAllChatsForMe() },
+                onDeleteAllChatsForEveryone = { vm.deleteAllChatsForEveryone() },
+                onDeleteCallForMe = { callId -> vm.deleteCallForMe(callId) },
+                onDeleteCallForEveryone = { callId -> vm.deleteCallForEveryone(callId) },
+                onClearAllCallsForMe = { vm.clearAllCallsForMe() },
+                onDeleteAllCallsForEveryone = { vm.deleteAllCallsForEveryone() },
                 onUnblockUser = { uid, uname -> vm.unblockUser(uid, uname) },
                 onUpdateProfile = { name, bio, b64, preset, done ->
                   vm.updateProfile(name, bio, b64, preset, done)

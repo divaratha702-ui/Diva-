@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -160,7 +161,14 @@ fun HomeScreen(
   onStartCall: (UserDirectory, CallType) -> Unit,
   onClearChatForMe: (String) -> Unit = {},
   onDeleteChatForMe: (String) -> Unit = {},
+  onDeleteChatForEveryone: (String) -> Unit = {},
   onClearMyMessages: (String) -> Unit = {},
+  onDeleteAllChatsForMe: () -> Unit = {},
+  onDeleteAllChatsForEveryone: () -> Unit = {},
+  onDeleteCallForMe: (String) -> Unit = {},
+  onDeleteCallForEveryone: (String) -> Unit = {},
+  onClearAllCallsForMe: () -> Unit = {},
+  onDeleteAllCallsForEveryone: () -> Unit = {},
   onUnblockUser: (String, String) -> Unit,
   onUpdateProfile: (String, String, String?, String, () -> Unit) -> Unit,
   onApproveUser: (String, Boolean) -> Unit,
@@ -350,7 +358,10 @@ fun HomeScreen(
                   onOpenChat = onOpenChat,
                   onClearChatForMe = onClearChatForMe,
                   onDeleteChatForMe = onDeleteChatForMe,
+                  onDeleteChatForEveryone = onDeleteChatForEveryone,
                   onClearMyMessages = onClearMyMessages,
+                  onDeleteAllChatsForMe = onDeleteAllChatsForMe,
+                  onDeleteAllChatsForEveryone = onDeleteAllChatsForEveryone,
                   onOpenAdminConsole = if (isAdmin) ({ showAdminSheet = true }) else null,
                   adminBadgeCount = adminBadgeCount,
                 )
@@ -360,6 +371,10 @@ fun HomeScreen(
                   calls = calls,
                   usersByUid = usersByUid,
                   onCallback = onStartCall,
+                  onDeleteCallForMe = onDeleteCallForMe,
+                  onDeleteCallForEveryone = onDeleteCallForEveryone,
+                  onClearAllCallsForMe = onClearAllCallsForMe,
+                  onDeleteAllCallsForEveryone = onDeleteAllCallsForEveryone,
                 )
               2 ->
                 ProfileTab(
@@ -454,13 +469,17 @@ private fun ChatsInboxTab(
   onOpenChat: (UserDirectory) -> Unit,
   onClearChatForMe: (String) -> Unit,
   onDeleteChatForMe: (String) -> Unit,
+  onDeleteChatForEveryone: (String) -> Unit,
   onClearMyMessages: (String) -> Unit,
+  onDeleteAllChatsForMe: () -> Unit,
+  onDeleteAllChatsForEveryone: () -> Unit,
   onOpenAdminConsole: (() -> Unit)?,
   adminBadgeCount: Int,
 ) {
   var filterQuery by remember { mutableStateOf("") }
   var selectedConvForAction by remember { mutableStateOf<Pair<Conversation, UserDirectory>?>(null) }
   var inboxMenuExpanded by remember { mutableStateOf(false) }
+  var showDeleteAllChatsDialog by remember { mutableStateOf(false) }
 
   Column(modifier = Modifier.fillMaxSize()) {
     Row(
@@ -565,6 +584,15 @@ private fun ChatsInboxTab(
               modifier = Modifier.testTag("inbox_menu_wallpaper"),
             )
             DropdownMenuItem(
+              text = { Text("Delete All Chats", color = RoseAlert) },
+              leadingIcon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = RoseAlert) },
+              onClick = {
+                inboxMenuExpanded = false
+                showDeleteAllChatsDialog = true
+              },
+              modifier = Modifier.testTag("inbox_menu_delete_all_chats"),
+            )
+            DropdownMenuItem(
               text = { Text("Lock App Now") },
               leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null, tint = Amethyst300) },
               onClick = {
@@ -596,7 +624,95 @@ private fun ChatsInboxTab(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).testTag("inbox_filter_input"),
     )
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .horizontalScroll(rememberScrollState())
+          .padding(horizontal = 20.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Surface(
+        onClick = { onToggleAppLock(!appLockEnabled) },
+        shape = RoundedCornerShape(50),
+        color = if (appLockEnabled) EmeraldOnline.copy(alpha = 0.16f) else Obsidian850,
+        border = BorderStroke(1.dp, if (appLockEnabled) EmeraldOnline else ObsidianOutline),
+        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("quick_lock_toggle_chip"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Lock,
+            contentDescription = null,
+            tint = if (appLockEnabled) EmeraldOnline else TextSecondary,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = if (appLockEnabled) "Lock: ON" else "Lock: OFF",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (appLockEnabled) EmeraldOnline else MaterialTheme.colorScheme.onSurface,
+          )
+        }
+      }
+
+      Surface(
+        onClick = onOpenWallpaperPicker,
+        shape = RoundedCornerShape(50),
+        color = Obsidian850,
+        border = BorderStroke(1.dp, ObsidianOutline),
+        modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("quick_wallpaper_chip"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Wallpaper,
+            contentDescription = null,
+            tint = Amethyst300,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = "Wallpaper",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+      }
+
+      if (conversations.isNotEmpty()) {
+        Surface(
+          onClick = { showDeleteAllChatsDialog = true },
+          shape = RoundedCornerShape(50),
+          color = RoseAlert.copy(alpha = 0.12f),
+          border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.55f)),
+          modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("quick_delete_all_chats_chip"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.DeleteSweep,
+              contentDescription = null,
+              tint = RoseAlert,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = "Delete All Chats",
+              style = MaterialTheme.typography.labelLarge,
+              color = RoseAlert,
+            )
+          }
+        }
+      }
+    }
+
+    Spacer(modifier = Modifier.height(2.dp))
 
     val filtered =
       remember(conversations, usersByUid, filterQuery) {
@@ -780,7 +896,7 @@ private fun ChatsInboxTab(
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text(
-            text = "Manage messages in this conversation:",
+            text = "Manage messages or delete this chat:",
             color = TextSecondary,
           )
           OutlinedButton(
@@ -796,18 +912,18 @@ private fun ChatsInboxTab(
             Spacer(modifier = Modifier.width(8.dp))
             Text("Clear Chat (For Me)", color = MaterialTheme.colorScheme.onSurface)
           }
-          Button(
+          OutlinedButton(
             onClick = {
               selectedConvForAction = null
               onDeleteChatForMe(conv.id)
             },
-            colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
             shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f)),
             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("inbox_delete_chat_button"),
           ) {
-            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Delete, contentDescription = null, tint = RoseAlert, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Delete Chat (For Me)")
+            Text("Delete Chat (For Me)", color = RoseAlert)
           }
           OutlinedButton(
             onClick = {
@@ -818,14 +934,72 @@ private fun ChatsInboxTab(
             border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f)),
             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("inbox_clear_my_messages_button"),
           ) {
-            Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = RoseAlert, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = RoseAlert, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Delete My Sent (Everyone)", color = RoseAlert)
+            Text("Delete All Messages (Everyone)", color = RoseAlert)
+          }
+          Button(
+            onClick = {
+              selectedConvForAction = null
+              onDeleteChatForEveryone(conv.id)
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("inbox_delete_chat_everyone_button"),
+          ) {
+            Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Delete Chat (Everyone)")
           }
         }
       },
       confirmButton = {
         TextButton(onClick = { selectedConvForAction = null }) { Text("Cancel") }
+      },
+    )
+  }
+
+  if (showDeleteAllChatsDialog) {
+    AlertDialog(
+      onDismissRequest = { showDeleteAllChatsDialog = false },
+      containerColor = Obsidian850,
+      title = { Text("Delete All Chats?") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text = "Delete every conversation only from your phone, or permanently delete all chats and messages for everyone.",
+            color = TextSecondary,
+          )
+          Button(
+            onClick = {
+              showDeleteAllChatsDialog = false
+              onDeleteAllChatsForEveryone()
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("confirm_delete_all_chats_everyone"),
+          ) {
+            Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Delete All for Everyone")
+          }
+          OutlinedButton(
+            onClick = {
+              showDeleteAllChatsDialog = false
+              onDeleteAllChatsForMe()
+            },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("confirm_delete_all_chats_me"),
+          ) {
+            Icon(Icons.Rounded.Delete, contentDescription = null, tint = RoseAlert, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Delete All for Me", color = RoseAlert)
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showDeleteAllChatsDialog = false }) { Text("Cancel") }
       },
     )
   }
@@ -984,25 +1158,56 @@ private fun SearchUsersSheet(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CallHistoryTab(
   currentUserId: String,
   calls: List<CallSession>,
   usersByUid: Map<String, UserDirectory>,
   onCallback: (UserDirectory, CallType) -> Unit,
+  onDeleteCallForMe: (String) -> Unit,
+  onDeleteCallForEveryone: (String) -> Unit,
+  onClearAllCallsForMe: () -> Unit,
+  onDeleteAllCallsForEveryone: () -> Unit,
 ) {
+  var callToDelete by remember { mutableStateOf<CallSession?>(null) }
+  var showClearAllCallsDialog by remember { mutableStateOf(false) }
+
   Column(modifier = Modifier.fillMaxSize()) {
-    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-      Text(
-        text = "Call History",
-        style = MaterialTheme.typography.headlineMedium,
-        color = MaterialTheme.colorScheme.onBackground,
-      )
-      Text(
-        text = "1-to-1 encrypted voice and video logs",
-        style = MaterialTheme.typography.bodySmall,
-        color = TextSecondary,
-      )
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "Call History",
+          style = MaterialTheme.typography.headlineMedium,
+          color = MaterialTheme.colorScheme.onBackground,
+        )
+        Text(
+          text = "1-to-1 encrypted voice and video logs",
+          style = MaterialTheme.typography.bodySmall,
+          color = TextSecondary,
+        )
+      }
+      if (calls.isNotEmpty()) {
+        OutlinedButton(
+          onClick = { showClearAllCallsDialog = true },
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f)),
+          modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("clear_all_calls_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.DeleteSweep,
+            contentDescription = null,
+            tint = RoseAlert,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Clear All", color = RoseAlert)
+        }
+      }
     }
 
     if (calls.isEmpty()) {
@@ -1055,7 +1260,14 @@ private fun CallHistoryTab(
             shape = RoundedCornerShape(18.dp),
             color = Obsidian850,
             border = BorderStroke(1.dp, Obsidian700),
-            modifier = Modifier.fillMaxWidth().testTag("call_history_item_${call.id}"),
+            modifier =
+              Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .combinedClickable(
+                  onClick = {},
+                  onLongClick = { callToDelete = call },
+                )
+                .testTag("call_history_item_${call.id}"),
           ) {
             Row(
               modifier = Modifier.padding(14.dp),
@@ -1133,11 +1345,106 @@ private fun CallHistoryTab(
                   )
                 }
               }
+              IconButton(
+                onClick = { callToDelete = call },
+                modifier = Modifier.testTag("delete_call_button_${call.id}"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Delete,
+                  contentDescription = "Delete call log",
+                  tint = RoseAlert,
+                )
+              }
             }
           }
         }
       }
     }
+  }
+
+  val targetCall = callToDelete
+  if (targetCall != null) {
+    AlertDialog(
+      onDismissRequest = { callToDelete = null },
+      containerColor = Obsidian850,
+      title = { Text("Delete Call Log?") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text = "Remove this call from your history only or delete it for everyone.",
+            color = TextSecondary,
+          )
+          Button(
+            onClick = {
+              val id = targetCall.id
+              callToDelete = null
+              if (id.isNotBlank()) onDeleteCallForEveryone(id)
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("delete_call_everyone_button"),
+          ) {
+            Text("Delete for Everyone")
+          }
+          OutlinedButton(
+            onClick = {
+              val id = targetCall.id
+              callToDelete = null
+              if (id.isNotBlank()) onDeleteCallForMe(id)
+            },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("delete_call_me_button"),
+          ) {
+            Text("Delete for Me", color = RoseAlert)
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { callToDelete = null }) { Text("Cancel") }
+      },
+    )
+  }
+
+  if (showClearAllCallsDialog) {
+    AlertDialog(
+      onDismissRequest = { showClearAllCallsDialog = false },
+      containerColor = Obsidian850,
+      title = { Text("Clear All Call History?") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text = "Delete all call logs only from your device, or delete them for everyone.",
+            color = TextSecondary,
+          )
+          Button(
+            onClick = {
+              showClearAllCallsDialog = false
+              onDeleteAllCallsForEveryone()
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("clear_calls_everyone_button"),
+          ) {
+            Text("Delete All for Everyone")
+          }
+          OutlinedButton(
+            onClick = {
+              showClearAllCallsDialog = false
+              onClearAllCallsForMe()
+            },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("clear_calls_me_button"),
+          ) {
+            Text("Clear All for Me", color = RoseAlert)
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showClearAllCallsDialog = false }) { Text("Cancel") }
+      },
+    )
   }
 }
 

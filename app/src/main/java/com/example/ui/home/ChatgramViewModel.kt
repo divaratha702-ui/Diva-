@@ -130,13 +130,19 @@ class ChatgramViewModel(
         emptySet<String>() to emptySet(),
       )
 
-  val calls: StateFlow<List<CallSession>> =
+  private val rawCalls: StateFlow<List<CallSession>> =
     approvedUserFlow
       .flatMapLatest { user ->
         if (user == null) flowOf(emptyList())
         else callRepository.observeCalls(currentUserId).catch { emit(emptyList()) }
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+  val calls: StateFlow<List<CallSession>> =
+    combine(rawCalls, localPrefs) { list, prefs ->
+      if (prefs.deletedCallIdsForMe.isEmpty()) list
+      else list.filterNot { prefs.deletedCallIdsForMe.contains(it.id) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
   val adminDirectoryUsers: StateFlow<List<UserDirectory>> =
     approvedUserFlow
@@ -217,7 +223,7 @@ class ChatgramViewModel(
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
 
   val incomingRingingCall: StateFlow<CallSession?> =
-    calls
+    rawCalls
       .map { list ->
         list.firstOrNull {
           it.calleeId == currentUserId &&
@@ -497,7 +503,7 @@ class ChatgramViewModel(
   fun deleteOwnMessage(conversationId: String, messageId: String) {
     viewModelScope.launch {
       chatRepository
-        .deleteOwnMessage(conversationId, messageId)
+        .deleteMessageForEveryone(conversationId, messageId)
         .onSuccess { _toastMessage.value = "Deleted for everyone" }
         .onFailure { err ->
           _toastMessage.value = err.localizedMessage ?: "Could not delete message"
@@ -525,21 +531,107 @@ class ChatgramViewModel(
       if (_activeConversationId.value == conversationId) {
         _activeConversationId.value = null
       }
-      _toastMessage.value = "Chat deleted"
+      _toastMessage.value = "Chat deleted for you"
     }
   }
 
-  fun clearMyMessages(conversationId: String) {
+  fun deleteAllChatsForMe() {
+    val ids = rawConversations.value.map { it.id }.filter { it.isNotBlank() }
+    if (ids.isEmpty()) return
+    viewModelScope.launch {
+      preferencesStore?.deleteAllChatsForMe(currentUserId, ids, System.currentTimeMillis())
+      _activeConversationId.value = null
+      _toastMessage.value = "All chats deleted for you"
+    }
+  }
+
+  fun deleteAllMessagesForEveryone(conversationId: String) {
     viewModelScope.launch {
       chatRepository
-        .clearMyMessagesInConversation(conversationId)
+        .deleteAllMessagesInConversation(conversationId)
         .onSuccess { count ->
           _toastMessage.value =
-            if (count > 0) "Deleted $count sent message${if (count == 1) "" else "s"} for everyone"
-            else "No sent messages to delete"
+            if (count > 0) "Deleted $count message${if (count == 1) "" else "s"} for everyone"
+            else "No messages to delete"
         }
         .onFailure { err ->
-          _toastMessage.value = err.localizedMessage ?: "Could not clear messages"
+          _toastMessage.value = err.localizedMessage ?: "Could not delete messages"
+        }
+    }
+  }
+
+  fun deleteConversationForEveryone(conversationId: String) {
+    viewModelScope.launch {
+      chatRepository
+        .deleteConversationForEveryone(conversationId)
+        .onSuccess {
+          if (_activeConversationId.value == conversationId) {
+            _activeConversationId.value = null
+          }
+          _toastMessage.value = "Chat deleted for everyone"
+        }
+        .onFailure { err ->
+          _toastMessage.value = err.localizedMessage ?: "Could not delete chat"
+        }
+    }
+  }
+
+  fun deleteAllChatsForEveryone() {
+    viewModelScope.launch {
+      chatRepository
+        .deleteAllConversationsForEveryone()
+        .onSuccess { count ->
+          _activeConversationId.value = null
+          _toastMessage.value =
+            if (count > 0) "Deleted $count chat${if (count == 1) "" else "s"} for everyone"
+            else "No chats to delete"
+        }
+        .onFailure { err ->
+          _toastMessage.value = err.localizedMessage ?: "Could not delete all chats"
+        }
+    }
+  }
+
+  fun clearMyMessages(conversationId: String) = deleteAllMessagesForEveryone(conversationId)
+
+  fun deleteCallForMe(callId: String) {
+    viewModelScope.launch {
+      preferencesStore?.hideCallForMe(currentUserId, callId)
+      _toastMessage.value = "Call removed from your history"
+    }
+  }
+
+  fun deleteCallForEveryone(callId: String) {
+    viewModelScope.launch {
+      callRepository
+        .deleteCall(callId)
+        .onSuccess { _toastMessage.value = "Call deleted for everyone" }
+        .onFailure { err ->
+          _toastMessage.value = err.localizedMessage ?: "Could not delete call"
+        }
+    }
+  }
+
+  fun clearAllCallsForMe() {
+    val ids = rawCalls.value.map { it.id }.filter { it.isNotBlank() }
+    if (ids.isEmpty()) return
+    viewModelScope.launch {
+      preferencesStore?.hideCallsForMe(currentUserId, ids)
+      _toastMessage.value = "Call history cleared for you"
+    }
+  }
+
+  fun deleteAllCallsForEveryone() {
+    viewModelScope.launch {
+      callRepository
+        .deleteAllCallsForUser()
+        .onSuccess { count ->
+          _toastMessage.value =
+            if (count > 0) "Deleted $count call log${if (count == 1) "" else "s"} for everyone"
+            else "Call history is empty"
+        }
+        .onFailure { err ->
+          _toastMessage.value = err.localizedMessage ?: "Could not clear call history"
         }
     }
   }

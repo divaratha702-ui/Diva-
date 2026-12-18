@@ -151,6 +151,7 @@ fun ChatScreen(
   onDeleteMessageForMe: (String) -> Unit = {},
   onClearChatForMe: () -> Unit = {},
   onDeleteChatForMe: () -> Unit = {},
+  onDeleteChatForEveryone: () -> Unit = {},
   onClearMyMessages: () -> Unit = {},
   onSaveCustomWallpaper: suspend (Uri) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
   onSetChatWallpaper: (String, Int) -> Unit = { _, _ -> },
@@ -197,6 +198,7 @@ fun ChatScreen(
   var showSecurityDialog by remember { mutableStateOf(false) }
   var showClearChatDialog by remember { mutableStateOf(false) }
   var showDeleteChatDialog by remember { mutableStateOf(false) }
+  var showDeleteChatEveryoneDialog by remember { mutableStateOf(false) }
   var showClearMyMessagesDialog by remember { mutableStateOf(false) }
   var showWallpaperDialog by remember { mutableStateOf(false) }
   var fullScreenImageMessage by remember { mutableStateOf<ChatMessage?>(null) }
@@ -369,6 +371,15 @@ fun ChatScreen(
               modifier = Modifier.testTag("menu_chat_wallpaper"),
             )
             DropdownMenuItem(
+              text = { Text("Delete All Messages (Everyone)", color = RoseAlert) },
+              leadingIcon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = RoseAlert) },
+              onClick = {
+                menuExpanded = false
+                showClearMyMessagesDialog = true
+              },
+              modifier = Modifier.testTag("menu_clear_my_messages"),
+            )
+            DropdownMenuItem(
               text = { Text("Clear Chat (For Me)") },
               leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = Amethyst300) },
               onClick = {
@@ -387,13 +398,13 @@ fun ChatScreen(
               modifier = Modifier.testTag("menu_delete_chat_for_me"),
             )
             DropdownMenuItem(
-              text = { Text("Delete My Sent (Everyone)", color = RoseAlert) },
+              text = { Text("Delete Chat (Everyone)", color = RoseAlert) },
               leadingIcon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = RoseAlert) },
               onClick = {
                 menuExpanded = false
-                showClearMyMessagesDialog = true
+                showDeleteChatEveryoneDialog = true
               },
-              modifier = Modifier.testTag("menu_clear_my_messages"),
+              modifier = Modifier.testTag("menu_delete_chat_everyone"),
             )
             DropdownMenuItem(
               text = { Text("Private Conversation Info") },
@@ -821,21 +832,36 @@ fun ChatScreen(
             ) {
               Icon(Icons.Rounded.Edit, contentDescription = null, tint = Amethyst300, modifier = Modifier.size(18.dp))
               Spacer(modifier = Modifier.width(8.dp))
-              Text("Edit Message", color = MaterialTheme.colorScheme.onSurface)
+              Text("Edit Text", color = MaterialTheme.colorScheme.onSurface)
             }
           }
           Button(
             onClick = {
+              val id = actionMsg.id
               selectedMessageForActions = null
-              messageToDelete = actionMsg
+              if (id.isNotBlank()) onDeleteMessage(id)
             },
             colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
             shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("action_delete_message_button"),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("action_delete_everyone_button"),
           ) {
-            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Delete Message")
+            Text("Delete for Everyone")
+          }
+          OutlinedButton(
+            onClick = {
+              val id = actionMsg.id
+              selectedMessageForActions = null
+              if (id.isNotBlank()) onDeleteMessageForMe(id)
+            },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("action_delete_me_button"),
+          ) {
+            Icon(Icons.Rounded.Delete, contentDescription = null, tint = RoseAlert, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Delete for Me", color = RoseAlert)
           }
         }
       },
@@ -903,14 +929,43 @@ fun ChatScreen(
     )
   }
 
+  if (showDeleteChatEveryoneDialog) {
+    AlertDialog(
+      onDismissRequest = { showDeleteChatEveryoneDialog = false },
+      containerColor = Obsidian850,
+      title = { Text("Delete Entire Chat for Everyone?") },
+      text = {
+        Text(
+          "Permanently deletes ALL messages and removes this conversation for both you and @${peer.username}.",
+          color = TextSecondary,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showDeleteChatEveryoneDialog = false
+            onDeleteChatForEveryone()
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+          modifier = Modifier.testTag("confirm_delete_chat_everyone_button"),
+        ) {
+          Text("Delete for Everyone")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDeleteChatEveryoneDialog = false }) { Text("Cancel") }
+      },
+    )
+  }
+
   if (showClearMyMessagesDialog) {
     AlertDialog(
       onDismissRequest = { showClearMyMessagesDialog = false },
       containerColor = Obsidian850,
-      title = { Text("Delete Your Messages for Everyone?") },
+      title = { Text("Delete All Messages for Everyone?") },
       text = {
         Text(
-          "This permanently deletes all messages you sent for both you and @${peer.username}.",
+          "This permanently deletes ALL messages in this chat (both yours and @${peer.username}'s) for everyone.",
           color = TextSecondary,
         )
       },
@@ -925,7 +980,7 @@ fun ChatScreen(
         ) {
           Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Delete for Everyone")
+          Text("Delete All for Everyone")
         }
       },
       dismissButton = {
@@ -936,7 +991,6 @@ fun ChatScreen(
 
   val deleteTarget = messageToDelete
   if (deleteTarget != null) {
-    val deleteIsMine = deleteTarget.senderId == currentUserId
     AlertDialog(
       onDismissRequest = { messageToDelete = null },
       containerColor = Obsidian850,
@@ -944,24 +998,20 @@ fun ChatScreen(
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text(
-            text =
-              if (deleteIsMine) "Choose whether to delete this message for everyone or only for you."
-              else "Remove this message from your view?",
+            text = "Choose whether to delete this message for everyone or only for you.",
             color = TextSecondary,
           )
-          if (deleteIsMine) {
-            Button(
-              onClick = {
-                val id = deleteTarget.id
-                messageToDelete = null
-                if (id.isNotBlank()) onDeleteMessage(id)
-              },
-              colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("delete_for_everyone_button"),
-            ) {
-              Text("Delete for Everyone")
-            }
+          Button(
+            onClick = {
+              val id = deleteTarget.id
+              messageToDelete = null
+              if (id.isNotBlank()) onDeleteMessage(id)
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("delete_for_everyone_button"),
+          ) {
+            Text("Delete for Everyone")
           }
           OutlinedButton(
             onClick = {
@@ -1005,7 +1055,6 @@ fun ChatScreen(
   val viewerMsg = fullScreenImageMessage
   if (viewerMsg != null) {
     val bmp = remember(viewerMsg.mediaBase64) { MediaUtils.decodeBase64ToBitmap(viewerMsg.mediaBase64) }
-    val viewerIsMine = viewerMsg.senderId == currentUserId
     Dialog(
       onDismissRequest = { fullScreenImageMessage = null },
       properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -1028,16 +1077,14 @@ fun ChatScreen(
           modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(16.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          if (viewerIsMine) {
-            IconButton(
-              onClick = {
-                fullScreenImageMessage = null
-                messageToDelete = viewerMsg
-              },
-              modifier = Modifier.testTag("fullscreen_delete_image_button"),
-            ) {
-              Icon(Icons.Rounded.Delete, contentDescription = "Delete photo", tint = RoseAlert)
-            }
+          IconButton(
+            onClick = {
+              fullScreenImageMessage = null
+              messageToDelete = viewerMsg
+            },
+            modifier = Modifier.testTag("fullscreen_delete_image_button"),
+          ) {
+            Icon(Icons.Rounded.Delete, contentDescription = "Delete photo", tint = RoseAlert)
           }
           IconButton(
             onClick = { fullScreenImageMessage = null },

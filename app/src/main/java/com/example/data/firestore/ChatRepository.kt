@@ -411,7 +411,7 @@ class ChatRepository(
     }
   }
 
-  suspend fun deleteOwnMessage(conversationId: String, messageId: String): Result<Unit> {
+  suspend fun deleteMessageForEveryone(conversationId: String, messageId: String): Result<Unit> {
     val path = "conversations/$conversationId/messages/$messageId"
     return try {
       val uid = requireUserId()
@@ -427,7 +427,10 @@ class ChatRepository(
     }
   }
 
-  suspend fun clearMyMessagesInConversation(conversationId: String): Result<Int> {
+  suspend fun deleteOwnMessage(conversationId: String, messageId: String): Result<Unit> =
+    deleteMessageForEveryone(conversationId, messageId)
+
+  suspend fun deleteAllMessagesInConversation(conversationId: String): Result<Int> {
     val path = "conversations/$conversationId/messages"
     return try {
       val uid = requireUserId()
@@ -439,19 +442,17 @@ class ChatRepository(
           .get()
           .await()
 
-      val myDocs = snap.documents.filter { it.getString("senderId") == uid }
-      if (myDocs.isEmpty()) {
-        return Result.success(0)
-      }
-
-      myDocs.chunked(400).forEach { chunk ->
-        val batch = db.batch()
-        chunk.forEach { doc -> batch.delete(doc.reference) }
-        batch.commit().await()
+      val allDocs = snap.documents
+      if (allDocs.isNotEmpty()) {
+        allDocs.chunked(400).forEach { chunk ->
+          val batch = db.batch()
+          chunk.forEach { doc -> batch.delete(doc.reference) }
+          batch.commit().await()
+        }
       }
 
       refreshConversationPreview(convRef, uid)
-      Result.success(myDocs.size)
+      Result.success(allDocs.size)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -459,6 +460,74 @@ class ChatRepository(
       Result.failure(e)
     }
   }
+
+  suspend fun deleteConversationForEveryone(conversationId: String): Result<Unit> {
+    val path = "conversations/$conversationId"
+    return try {
+      val uid = requireUserId()
+      val convRef = db.collection("conversations").document(conversationId)
+      val snap =
+        convRef
+          .collection("messages")
+          .whereArrayContains("participantUids", uid)
+          .get()
+          .await()
+      if (snap.documents.isNotEmpty()) {
+        snap.documents.chunked(400).forEach { chunk ->
+          val batch = db.batch()
+          chunk.forEach { doc -> batch.delete(doc.reference) }
+          batch.commit().await()
+        }
+      }
+      convRef.delete().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun deleteAllConversationsForEveryone(): Result<Int> {
+    val path = "conversations"
+    return try {
+      val uid = requireUserId()
+      val convSnap =
+        db.collection("conversations")
+          .whereArrayContains("participantUids", uid)
+          .get()
+          .await()
+      var deletedCount = 0
+      for (convDoc in convSnap.documents) {
+        val convRef = convDoc.reference
+        val msgSnap =
+          convRef
+            .collection("messages")
+            .whereArrayContains("participantUids", uid)
+            .get()
+            .await()
+        if (msgSnap.documents.isNotEmpty()) {
+          msgSnap.documents.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { doc -> batch.delete(doc.reference) }
+            batch.commit().await()
+          }
+        }
+        convRef.delete().await()
+        deletedCount++
+      }
+      Result.success(deletedCount)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun clearMyMessagesInConversation(conversationId: String): Result<Int> =
+    deleteAllMessagesInConversation(conversationId)
 
   private suspend fun refreshConversationPreview(
     convRef: com.google.firebase.firestore.DocumentReference,

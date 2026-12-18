@@ -26,6 +26,7 @@ data class UserLocalPreferences(
   val loaded: Boolean = false,
   val appLockEnabled: Boolean = false,
   val deletedForMeIds: Set<String> = emptySet(),
+  val deletedCallIdsForMe: Set<String> = emptySet(),
   val chatClearedAtMs: Map<String, Long> = emptyMap(),
   val deletedChatHiddenAtMs: Map<String, Long> = emptyMap(),
   val defaultWallpaperSpec: String = DEFAULT_WALLPAPER_SPEC,
@@ -46,6 +47,7 @@ class ChatgramPreferencesStore(private val context: Context) {
   fun observeUserPreferences(uid: String): Flow<UserLocalPreferences> {
     val lockKey = booleanPreferencesKey("app_lock_enabled_$uid")
     val deletedIdsKey = stringSetPreferencesKey("deleted_for_me_ids_$uid")
+    val deletedCallIdsKey = stringSetPreferencesKey("deleted_call_ids_$uid")
     val clearedSetKey = stringSetPreferencesKey("chat_cleared_at_$uid")
     val hiddenChatSetKey = stringSetPreferencesKey("deleted_chats_at_$uid")
     val defaultWallKey = stringPreferencesKey("default_wallpaper_$uid")
@@ -57,6 +59,7 @@ class ChatgramPreferencesStore(private val context: Context) {
         loaded = true,
         appLockEnabled = prefs[lockKey] ?: false,
         deletedForMeIds = prefs[deletedIdsKey] ?: emptySet(),
+        deletedCallIdsForMe = prefs[deletedCallIdsKey] ?: emptySet(),
         chatClearedAtMs = decodeLongMap(prefs[clearedSetKey]),
         deletedChatHiddenAtMs = decodeLongMap(prefs[hiddenChatSetKey]),
         defaultWallpaperSpec = prefs[defaultWallKey] ?: UserLocalPreferences.DEFAULT_WALLPAPER_SPEC,
@@ -101,6 +104,38 @@ class ChatgramPreferencesStore(private val context: Context) {
 
       val hiddenMap = decodeLongMap(prefs[hiddenKey]).toMutableMap()
       hiddenMap[conversationId] = timestampMs
+      prefs[hiddenKey] = encodeLongMap(hiddenMap)
+    }
+  }
+
+  suspend fun hideCallForMe(uid: String, callId: String) {
+    if (callId.isBlank()) return
+    hideCallsForMe(uid, listOf(callId))
+  }
+
+  suspend fun hideCallsForMe(uid: String, callIds: List<String>) {
+    val valid = callIds.filter { it.isNotBlank() }
+    if (valid.isEmpty()) return
+    val key = stringSetPreferencesKey("deleted_call_ids_$uid")
+    appContext.chatgramDataStore.edit { prefs ->
+      val current = prefs[key] ?: emptySet()
+      prefs[key] = (current + valid).toList().takeLast(2000).toSet()
+    }
+  }
+
+  suspend fun deleteAllChatsForMe(uid: String, conversationIds: List<String>, timestampMs: Long) {
+    val valid = conversationIds.filter { it.isNotBlank() }
+    if (valid.isEmpty()) return
+    val clearedKey = stringSetPreferencesKey("chat_cleared_at_$uid")
+    val hiddenKey = stringSetPreferencesKey("deleted_chats_at_$uid")
+    appContext.chatgramDataStore.edit { prefs ->
+      val clearedMap = decodeLongMap(prefs[clearedKey]).toMutableMap()
+      val hiddenMap = decodeLongMap(prefs[hiddenKey]).toMutableMap()
+      valid.forEach { id ->
+        clearedMap[id] = timestampMs
+        hiddenMap[id] = timestampMs
+      }
+      prefs[clearedKey] = encodeLongMap(clearedMap)
       prefs[hiddenKey] = encodeLongMap(hiddenMap)
     }
   }

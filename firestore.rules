@@ -330,7 +330,7 @@ service cloud.firestore {
                        incoming().createdBy == existing().createdBy &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isSignedIn() && isValidId(conversationId) && isApprovedUser() && (request.auth.uid in existing().participantUids);
 
       // 6. Messages Subcollection (participantUids denormalized)
       match /messages/{messageId} {
@@ -371,7 +371,7 @@ service cloud.firestore {
                              incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt', 'updatedAt'])
                            )
                          );
-        allow delete: if isSignedIn() && isValidId(messageId) && existing().senderId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(messageId) && isApprovedUser() && (request.auth.uid in existing().participantUids);
       }
     }
 
@@ -399,7 +399,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        !(existing().status in ['REJECTED', 'ENDED', 'MISSED']) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'answerSdp', 'durationSec', 'endedAt', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isSignedIn() && isValidId(callId) && isApprovedUser() && (request.auth.uid in existing().participantUids);
 
       match /candidates/{candidateId} {
         allow get: if isSignedIn() && isValidId(candidateId) && isApprovedUser() && (request.auth.uid in existing().participantUids);

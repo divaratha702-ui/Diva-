@@ -128,7 +128,7 @@ fun onGoogleSignInClicked(
         } catch (primaryError: GetCredentialException) {
           val elapsedMs = SystemClock.elapsedRealtime() - startMs
           val shouldTryGoogleIdFallback =
-            primaryError !is GetCredentialCancellationException || elapsedMs < 700L
+            primaryError !is GetCredentialCancellationException || elapsedMs < 3000L
           if (!shouldTryGoogleIdFallback) throw primaryError
 
           Log.w(
@@ -156,11 +156,9 @@ fun onGoogleSignInClicked(
     } catch (e: GetCredentialCancellationException) {
       val elapsedMs = SystemClock.elapsedRealtime() - startMs
       Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-      if (elapsedMs < 700L) {
-        val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: "aborted by Play Services"
-        onAuthError(
-          "Google Sign-In popup could not open ($detail). Ensure a Google account and screen lock (PIN/Pattern) are enabled and Google Play Services is updated."
-        )
+      if (elapsedMs < 3000L) {
+        val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: "cancelled by device or Play Services"
+        onAuthError("Google Sign-In did not complete ($detail). Tap to try again.")
       } else {
         onAuthCancelled()
       }
@@ -175,7 +173,7 @@ fun onGoogleSignInClicked(
         e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
           ?: e.localizedMessage
           ?: e.type
-      onAuthError("Google Sign-In unavailable: $detail")
+      onAuthError("Google Sign-In unavailable (${e.type}): $detail")
     } catch (e: CancellationException) {
       throw e
     } catch (e: Throwable) {

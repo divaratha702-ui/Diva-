@@ -374,6 +374,43 @@ class ChatRepository(
     }
   }
 
+  suspend fun editOwnTextMessage(
+    conversationId: String,
+    messageId: String,
+    newText: String,
+  ): Result<Unit> {
+    val cleanText = newText.trim()
+    if (cleanText.isEmpty()) {
+      return Result.failure(IllegalArgumentException("Message cannot be empty"))
+    }
+    if (cleanText.length > 2000) {
+      return Result.failure(IllegalArgumentException("Message exceeds 2000 characters"))
+    }
+    val path = "conversations/$conversationId/messages/$messageId"
+    return try {
+      val uid = requireUserId()
+      val convRef = db.collection("conversations").document(conversationId)
+      convRef
+        .collection("messages")
+        .document(messageId)
+        .update(
+          mapOf(
+            "text" to cleanText,
+            "editedAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      refreshConversationPreview(convRef, uid)
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, path)
+      Result.failure(e)
+    }
+  }
+
   suspend fun deleteOwnMessage(conversationId: String, messageId: String): Result<Unit> {
     val path = "conversations/$conversationId/messages/$messageId"
     return try {

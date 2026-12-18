@@ -1,12 +1,15 @@
 package com.example.ui.home
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firestore.AuthRepository
 import com.example.data.firestore.CallRepository
 import com.example.data.firestore.ChatRepository
+import com.example.data.local.ChatgramPreferencesStore
+import com.example.data.local.UserLocalPreferences
 import com.example.data.model.ApprovalStatus
 import com.example.data.model.CallSession
 import com.example.data.model.CallStatus
@@ -31,6 +34,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -44,6 +48,7 @@ class ChatgramViewModel(
   private val callRepository: CallRepository,
   val currentUserId: String,
   private val notificationManager: ChatgramNotificationManager? = null,
+  private val preferencesStore: ChatgramPreferencesStore? = null,
 ) : ViewModel() {
 
   val userPrivateState: StateFlow<UiState<UserPrivate?>> =
@@ -79,13 +84,39 @@ class ChatgramViewModel(
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-  val conversations: StateFlow<List<Conversation>> =
+  val localPrefs: StateFlow<UserLocalPreferences> =
+    (preferencesStore?.observeUserPreferences(currentUserId)
+      ?: flowOf(UserLocalPreferences(loaded = true)))
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = UserLocalPreferences(loaded = preferencesStore == null),
+      )
+
+  private val rawConversations: StateFlow<List<Conversation>> =
     approvedUserFlow
       .flatMapLatest { user ->
         if (user == null) flowOf(emptyList())
         else chatRepository.observeConversations(currentUserId).catch { emit(emptyList()) }
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+  val conversations: StateFlow<List<Conversation>> =
+    combine(rawConversations, localPrefs) { convList, prefs ->
+      convList.mapNotNull { conv ->
+        val lastAtMs = conv.lastMessageAt?.toDate()?.time ?: 0L
+        val hiddenAtMs = prefs.deletedChatHiddenAtMs[conv.id] ?: 0L
+        if (hiddenAtMs > 0L && lastAtMs <= hiddenAtMs) {
+          return@mapNotNull null
+        }
+        val clearedAtMs = prefs.chatClearedAtMs[conv.id] ?: 0L
+        if (clearedAtMs > 0L && lastAtMs <= clearedAtMs) {
+          conv.copy(lastMessageText = "", lastMessageType = "NONE")
+        } else {
+          conv
+        }
+      }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
   val blocksState: StateFlow<Pair<Set<String>, Set<String>>> =
     approvedUserFlow
@@ -126,7 +157,7 @@ class ChatgramViewModel(
   private val _activeConversationId = MutableStateFlow<String?>(null)
   val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
 
-  val activeMessages: StateFlow<UiState<List<ChatMessage>>> =
+  private val rawActiveMessages: StateFlow<UiState<List<ChatMessage>>> =
     _activeConversationId
       .flatMapLatest { convId ->
         if (convId.isNullOrBlank()) {
@@ -150,6 +181,29 @@ class ChatgramViewModel(
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
         initialValue = UiState.Success(emptyList()),
       )
+
+  val activeMessages: StateFlow<UiState<List<ChatMessage>>> =
+    combine(rawActiveMessages, _activeConversationId, localPrefs) { state, convId, prefs ->
+      if (state is UiState.Success) {
+        val clearedAtMs = if (!convId.isNullOrBlank()) prefs.chatClearedAtMs[convId] ?: 0L else 0L
+        val filtered =
+          state.data.filter { msg ->
+            if (prefs.deletedForMeIds.contains(msg.id)) return@filter false
+            if (clearedAtMs > 0L) {
+              val msgTimeMs = msg.createdAt?.toDate()?.time ?: Long.MAX_VALUE
+              if (msgTimeMs <= clearedAtMs) return@filter false
+            }
+            true
+          }
+        UiState.Success(filtered)
+      } else {
+        state
+      }
+    }.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+      initialValue = UiState.Success(emptyList()),
+    )
 
   private val _activeCallId = MutableStateFlow<String?>(null)
   val activeCallId: StateFlow<String?> = _activeCallId.asStateFlow()
@@ -186,6 +240,7 @@ class ChatgramViewModel(
   val callElapsedSec: StateFlow<Long> = _callElapsedSec.asStateFlow()
 
   private val _isAppInForeground = MutableStateFlow(true)
+  private var initialLockEvaluated = false
   private var hasMessageBaseline = false
   private val lastKnownConvTimestamps = mutableMapOf<String, Long>()
   private var lastNotifiedRingingCallId: String? = null
@@ -196,6 +251,25 @@ class ChatgramViewModel(
   private var callTimeoutJob: Job? = null
 
   init {
+    viewModelScope.launch {
+      localPrefs.collect { prefs ->
+        if (prefs.loaded && !initialLockEvaluated) {
+          initialLockEvaluated = true
+          if (!prefs.appLockEnabled) {
+            _isSessionUnlocked.value = true
+          }
+        }
+      }
+    }
+
+    viewModelScope.launch {
+      approvedUserFlow.collect { user ->
+        if (user != null && _isSessionUnlocked.value && _isAppInForeground.value) {
+          authRepository.updatePresence(currentUserId, true)
+        }
+      }
+    }
+
     viewModelScope.launch {
       approvedUserFlow
         .flatMapLatest { user ->
@@ -328,6 +402,7 @@ class ChatgramViewModel(
       chatRepository
         .ensureConversation(peerUid)
         .onSuccess { convId ->
+          preferencesStore?.unhideConversation(currentUserId, convId)
           _activeConversationId.value = convId
           notificationManager?.cancelMessageNotification(convId)
           onOpened(convId)
@@ -408,14 +483,49 @@ class ChatgramViewModel(
     }
   }
 
+  fun editOwnTextMessage(conversationId: String, messageId: String, newText: String) {
+    viewModelScope.launch {
+      chatRepository
+        .editOwnTextMessage(conversationId, messageId, newText)
+        .onSuccess { _toastMessage.value = "Message edited" }
+        .onFailure { err ->
+          _toastMessage.value = err.localizedMessage ?: "Could not edit message"
+        }
+    }
+  }
+
   fun deleteOwnMessage(conversationId: String, messageId: String) {
     viewModelScope.launch {
       chatRepository
         .deleteOwnMessage(conversationId, messageId)
-        .onSuccess { _toastMessage.value = "Message deleted" }
+        .onSuccess { _toastMessage.value = "Deleted for everyone" }
         .onFailure { err ->
           _toastMessage.value = err.localizedMessage ?: "Could not delete message"
         }
+    }
+  }
+
+  fun deleteMessageForMe(messageId: String) {
+    viewModelScope.launch {
+      preferencesStore?.hideMessageForMe(currentUserId, messageId)
+      _toastMessage.value = "Deleted for you"
+    }
+  }
+
+  fun clearChatForMe(conversationId: String) {
+    viewModelScope.launch {
+      preferencesStore?.clearChatForMe(currentUserId, conversationId, System.currentTimeMillis())
+      _toastMessage.value = "Chat cleared"
+    }
+  }
+
+  fun deleteChatForMe(conversationId: String) {
+    viewModelScope.launch {
+      preferencesStore?.deleteChatForMe(currentUserId, conversationId, System.currentTimeMillis())
+      if (_activeConversationId.value == conversationId) {
+        _activeConversationId.value = null
+      }
+      _toastMessage.value = "Chat deleted"
     }
   }
 
@@ -425,7 +535,7 @@ class ChatgramViewModel(
         .clearMyMessagesInConversation(conversationId)
         .onSuccess { count ->
           _toastMessage.value =
-            if (count > 0) "Deleted $count sent message${if (count == 1) "" else "s"}"
+            if (count > 0) "Deleted $count sent message${if (count == 1) "" else "s"} for everyone"
             else "No sent messages to delete"
         }
         .onFailure { err ->
@@ -433,6 +543,33 @@ class ChatgramViewModel(
         }
     }
   }
+
+  fun setAppLockEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      preferencesStore?.setAppLockEnabled(currentUserId, enabled)
+      _toastMessage.value =
+        if (enabled) "App password lock turned ON"
+        else "App password lock turned OFF"
+    }
+  }
+
+  fun setDefaultWallpaper(spec: String, dimPercent: Int) {
+    viewModelScope.launch {
+      preferencesStore?.setDefaultWallpaper(currentUserId, spec, dimPercent)
+      _toastMessage.value = "Wallpaper updated for all chats"
+    }
+  }
+
+  fun setConversationWallpaper(conversationId: String, spec: String?, dimPercent: Int) {
+    viewModelScope.launch {
+      preferencesStore?.setConversationWallpaper(currentUserId, conversationId, spec, dimPercent)
+      _toastMessage.value = "Chat wallpaper updated"
+    }
+  }
+
+  suspend fun saveCustomWallpaperFromUri(uri: Uri, targetName: String): Result<String> =
+    preferencesStore?.saveCustomWallpaperFromUri(uri, targetName)
+      ?: Result.failure(IllegalStateException("Storage unavailable"))
 
   fun blockUser(peer: UserDirectory) {
     viewModelScope.launch {

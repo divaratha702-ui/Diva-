@@ -150,6 +150,7 @@ data class ChatMessage(
   val status: String = MessageStatus.SENT.name,
   @ServerTimestamp val deliveredAt: Timestamp? = null,
   @ServerTimestamp val seenAt: Timestamp? = null,
+  @ServerTimestamp val editedAt: Timestamp? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {

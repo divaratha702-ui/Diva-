@@ -47,7 +47,10 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -56,6 +59,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Photo
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -96,6 +100,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.UserLocalPreferences
 import com.example.data.media.MediaUtils
 import com.example.data.media.VoicePlayerManager
 import com.example.data.media.VoiceRecorderHelper
@@ -132,15 +137,24 @@ fun ChatScreen(
   currentUserId: String,
   peer: UserDirectory,
   messagesState: UiState<List<ChatMessage>>,
+  wallpaperSpec: String = UserLocalPreferences.DEFAULT_WALLPAPER_SPEC,
+  wallpaperDimPercent: Int = 38,
   isBlockedByMe: Boolean,
   isBlockedByPeer: Boolean,
   onBack: () -> Unit,
   onSendText: (String) -> Unit,
   onSendImage: (String, String) -> Unit,
   onSendVoice: (String, Long, List<Long>) -> Unit,
+  onEditMessage: (String, String) -> Unit = { _, _ -> },
   onMarkSeen: (List<ChatMessage>) -> Unit,
   onDeleteMessage: (String) -> Unit,
+  onDeleteMessageForMe: (String) -> Unit = {},
+  onClearChatForMe: () -> Unit = {},
+  onDeleteChatForMe: () -> Unit = {},
   onClearMyMessages: () -> Unit = {},
+  onSaveCustomWallpaper: suspend (Uri) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
+  onSetChatWallpaper: (String, Int) -> Unit = { _, _ -> },
+  onSetDefaultWallpaper: (String, Int) -> Unit = { _, _ -> },
   onStartCall: (CallType) -> Unit,
   onBlockUser: () -> Unit,
   onUnblockUser: () -> Unit,
@@ -173,6 +187,7 @@ fun ChatScreen(
   }
 
   var textInput by remember { mutableStateOf("") }
+  var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
   var isRecording by remember { mutableStateOf(false) }
   var recordingDurationMs by remember { mutableLongStateOf(0L) }
   val recordingWave = remember { mutableStateListOf<Long>() }
@@ -180,7 +195,10 @@ fun ChatScreen(
   var menuExpanded by remember { mutableStateOf(false) }
   var showReportDialog by remember { mutableStateOf(false) }
   var showSecurityDialog by remember { mutableStateOf(false) }
+  var showClearChatDialog by remember { mutableStateOf(false) }
+  var showDeleteChatDialog by remember { mutableStateOf(false) }
   var showClearMyMessagesDialog by remember { mutableStateOf(false) }
+  var showWallpaperDialog by remember { mutableStateOf(false) }
   var fullScreenImageMessage by remember { mutableStateOf<ChatMessage?>(null) }
   var selectedMessageForActions by remember { mutableStateOf<ChatMessage?>(null) }
   var messageToDelete by remember { mutableStateOf<ChatMessage?>(null) }
@@ -237,14 +255,19 @@ fun ChatScreen(
     }
   }
 
-  Column(
-    modifier =
-      Modifier.fillMaxSize()
-        .background(Brush.verticalGradient(listOf(Obsidian950, Obsidian900, Obsidian950)))
-        .statusBarsPadding()
-        .navigationBarsPadding()
-        .imePadding(),
-  ) {
+  Box(modifier = Modifier.fillMaxSize().background(Obsidian950)) {
+    ChatWallpaperBackground(
+      wallpaperSpec = wallpaperSpec,
+      dimPercent = wallpaperDimPercent,
+      modifier = Modifier.fillMaxSize(),
+    )
+    Column(
+      modifier =
+        Modifier.fillMaxSize()
+          .statusBarsPadding()
+          .navigationBarsPadding()
+          .imePadding(),
+    ) {
     // Top Header
     Surface(
       color = Obsidian900.copy(alpha = 0.96f),
@@ -337,21 +360,48 @@ fun ChatScreen(
             containerColor = Obsidian850,
           ) {
             DropdownMenuItem(
+              text = { Text("Chat Wallpaper") },
+              leadingIcon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null, tint = Amethyst300) },
+              onClick = {
+                menuExpanded = false
+                showWallpaperDialog = true
+              },
+              modifier = Modifier.testTag("menu_chat_wallpaper"),
+            )
+            DropdownMenuItem(
+              text = { Text("Clear Chat (For Me)") },
+              leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = Amethyst300) },
+              onClick = {
+                menuExpanded = false
+                showClearChatDialog = true
+              },
+              modifier = Modifier.testTag("menu_clear_chat_for_me"),
+            )
+            DropdownMenuItem(
+              text = { Text("Delete Chat (For Me)", color = RoseAlert) },
+              leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = RoseAlert) },
+              onClick = {
+                menuExpanded = false
+                showDeleteChatDialog = true
+              },
+              modifier = Modifier.testTag("menu_delete_chat_for_me"),
+            )
+            DropdownMenuItem(
+              text = { Text("Delete My Sent (Everyone)", color = RoseAlert) },
+              leadingIcon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = RoseAlert) },
+              onClick = {
+                menuExpanded = false
+                showClearMyMessagesDialog = true
+              },
+              modifier = Modifier.testTag("menu_clear_my_messages"),
+            )
+            DropdownMenuItem(
               text = { Text("Private Conversation Info") },
               leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = Amethyst300) },
               onClick = {
                 menuExpanded = false
                 showSecurityDialog = true
               },
-            )
-            DropdownMenuItem(
-              text = { Text("Delete My Sent Messages", color = RoseAlert) },
-              leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = RoseAlert) },
-              onClick = {
-                menuExpanded = false
-                showClearMyMessagesDialog = true
-              },
-              modifier = Modifier.testTag("menu_clear_my_messages"),
             )
             DropdownMenuItem(
               text = { Text(if (isBlockedByMe) "Unblock @${peer.username}" else "Block @${peer.username}") },
@@ -542,100 +592,150 @@ fun ChatScreen(
       }
     } else {
       Surface(
-        color = Obsidian900,
+        color = Obsidian900.copy(alpha = 0.94f),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(24.dp),
       ) {
-        Row(
-          verticalAlignment = Alignment.Bottom,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          IconButton(
-            onClick = {
-              photoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-              )
-            },
-            modifier = Modifier.size(48.dp).testTag("attach_image_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Photo,
-              contentDescription = "Send image",
-              tint = Amethyst300,
-            )
-          }
-
-          OutlinedTextField(
-            value = textInput,
-            onValueChange = { textInput = it.take(2000) },
-            placeholder = { Text("Private message...") },
-            maxLines = 4,
-            shape = RoundedCornerShape(24.dp),
-            colors =
-              OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Amethyst400,
-                unfocusedBorderColor = Obsidian700,
-                focusedContainerColor = Obsidian850,
-                unfocusedContainerColor = Obsidian850,
-              ),
-            modifier = Modifier.weight(1f).testTag("message_text_input"),
-          )
-
-          if (textInput.isNotBlank()) {
-            Surface(
-              onClick = {
-                val payload = textInput.trim()
-                if (payload.isNotEmpty()) {
-                  textInput = ""
-                  onSendText(payload)
-                }
-              },
-              shape = CircleShape,
-              color = Amethyst500,
-              modifier = Modifier.size(48.dp).testTag("send_text_button"),
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) {
+          val activeEdit = editingMessage
+          if (activeEdit != null) {
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .padding(horizontal = 10.dp, vertical = 4.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .background(Obsidian850)
+                  .padding(horizontal = 12.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Box(contentAlignment = Alignment.Center) {
+              Icon(Icons.Rounded.Edit, contentDescription = null, tint = Amethyst300, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Editing message", style = MaterialTheme.typography.labelSmall, color = Amethyst300)
+                Text(
+                  text = activeEdit.text,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = TextSecondary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              IconButton(
+                onClick = {
+                  editingMessage = null
+                  textInput = ""
+                },
+                modifier = Modifier.testTag("cancel_edit_message_button"),
+              ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Cancel editing", tint = TextSecondary)
+              }
+            }
+          }
+          Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            if (editingMessage == null) {
+              IconButton(
+                onClick = {
+                  photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                  )
+                },
+                modifier = Modifier.size(48.dp).testTag("attach_image_button"),
+              ) {
                 Icon(
-                  imageVector = Icons.AutoMirrored.Rounded.Send,
-                  contentDescription = "Send message",
-                  tint = Color.White,
+                  imageVector = Icons.Rounded.Photo,
+                  contentDescription = "Send image",
+                  tint = Amethyst300,
                 )
               }
             }
-          } else {
-            Surface(
-              onClick = {
-                val granted =
-                  ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                    PackageManager.PERMISSION_GRANTED
-                if (granted) {
-                  voiceRecorder.start()
-                    .onSuccess {
-                      recordingWave.clear()
-                      recordingDurationMs = 0L
-                      isRecording = true
+
+            OutlinedTextField(
+              value = textInput,
+              onValueChange = { textInput = it.take(2000) },
+              placeholder = { Text(if (editingMessage != null) "Edit message..." else "Private message...") },
+              maxLines = 4,
+              shape = RoundedCornerShape(24.dp),
+              colors =
+                OutlinedTextFieldDefaults.colors(
+                  focusedBorderColor = Amethyst400,
+                  unfocusedBorderColor = Obsidian700,
+                  focusedContainerColor = Obsidian850,
+                  unfocusedContainerColor = Obsidian850,
+                ),
+              modifier = Modifier.weight(1f).testTag("message_text_input"),
+            )
+
+            if (textInput.isNotBlank()) {
+              Surface(
+                onClick = {
+                  val payload = textInput.trim()
+                  if (payload.isNotEmpty()) {
+                    val editTarget = editingMessage
+                    textInput = ""
+                    editingMessage = null
+                    if (editTarget != null) {
+                      onEditMessage(editTarget.id, payload)
+                    } else {
+                      onSendText(payload)
                     }
-                    .onFailure { err ->
-                      onShowToast(err.localizedMessage ?: "Microphone unavailable")
-                    }
-                } else {
-                  micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                  }
+                },
+                shape = CircleShape,
+                color = Amethyst500,
+                modifier =
+                  Modifier.size(48.dp)
+                    .testTag(if (editingMessage != null) "save_edit_message_button" else "send_text_button"),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector =
+                      if (editingMessage != null) Icons.Rounded.Check
+                      else Icons.AutoMirrored.Rounded.Send,
+                    contentDescription = if (editingMessage != null) "Save edit" else "Send message",
+                    tint = Color.White,
+                  )
                 }
-              },
-              shape = CircleShape,
-              color = Amethyst700,
-              modifier = Modifier.size(48.dp).testTag("record_voice_button"),
-            ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = Icons.Rounded.Mic,
-                  contentDescription = "Record voice message",
-                  tint = Color.White,
-                )
+              }
+            } else {
+              Surface(
+                onClick = {
+                  val granted =
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                      PackageManager.PERMISSION_GRANTED
+                  if (granted) {
+                    voiceRecorder.start()
+                      .onSuccess {
+                        recordingWave.clear()
+                        recordingDurationMs = 0L
+                        isRecording = true
+                      }
+                      .onFailure { err ->
+                        onShowToast(err.localizedMessage ?: "Microphone unavailable")
+                      }
+                  } else {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                  }
+                },
+                shape = CircleShape,
+                color = Amethyst700,
+                modifier = Modifier.size(48.dp).testTag("record_voice_button"),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = "Record voice message",
+                    tint = Color.White,
+                  )
+                }
               }
             }
           }
         }
       }
+    }
     }
   }
 
@@ -708,26 +808,34 @@ fun ChatScreen(
               Text("Copy Text", color = MaterialTheme.colorScheme.onSurface)
             }
           }
-          if (actionIsMine) {
-            Button(
+          if (actionIsMine && actionMsg.messageType == MessageType.TEXT) {
+            OutlinedButton(
               onClick = {
                 selectedMessageForActions = null
-                messageToDelete = actionMsg
+                editingMessage = actionMsg
+                textInput = actionMsg.text
               },
-              colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
               shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("action_delete_message_button"),
+              border = BorderStroke(1.dp, Amethyst400.copy(alpha = 0.7f)),
+              modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("edit_message_button"),
             ) {
-              Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+              Icon(Icons.Rounded.Edit, contentDescription = null, tint = Amethyst300, modifier = Modifier.size(18.dp))
               Spacer(modifier = Modifier.width(8.dp))
-              Text("Delete Message")
+              Text("Edit Message", color = MaterialTheme.colorScheme.onSurface)
             }
-          } else {
-            Text(
-              text = "Only @${peer.username} can delete messages they sent.",
-              style = MaterialTheme.typography.labelSmall,
-              color = TextMuted,
-            )
+          }
+          Button(
+            onClick = {
+              selectedMessageForActions = null
+              messageToDelete = actionMsg
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("action_delete_message_button"),
+          ) {
+            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Delete Message")
           }
         }
       },
@@ -737,14 +845,72 @@ fun ChatScreen(
     )
   }
 
+  if (showClearChatDialog) {
+    AlertDialog(
+      onDismissRequest = { showClearChatDialog = false },
+      containerColor = Obsidian850,
+      title = { Text("Clear Chat for You?") },
+      text = {
+        Text(
+          "This removes all current messages in this chat from your phone. @${peer.username} will still see the messages on their phone.",
+          color = TextSecondary,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showClearChatDialog = false
+            onClearChatForMe()
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+          modifier = Modifier.testTag("confirm_clear_chat_button"),
+        ) {
+          Text("Clear Chat")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showClearChatDialog = false }) { Text("Cancel") }
+      },
+    )
+  }
+
+  if (showDeleteChatDialog) {
+    AlertDialog(
+      onDismissRequest = { showDeleteChatDialog = false },
+      containerColor = Obsidian850,
+      title = { Text("Delete Chat?") },
+      text = {
+        Text(
+          "Clears all messages in this chat and removes this conversation from your Chats list until a new message arrives.",
+          color = TextSecondary,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showDeleteChatDialog = false
+            onDeleteChatForMe()
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+          modifier = Modifier.testTag("confirm_delete_chat_button"),
+        ) {
+          Text("Delete Chat")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDeleteChatDialog = false }) { Text("Cancel") }
+      },
+    )
+  }
+
   if (showClearMyMessagesDialog) {
     AlertDialog(
       onDismissRequest = { showClearMyMessagesDialog = false },
       containerColor = Obsidian850,
-      title = { Text("Delete My Sent Messages?") },
+      title = { Text("Delete Your Messages for Everyone?") },
       text = {
         Text(
-          "This permanently deletes all messages you sent in this conversation. Messages sent by @${peer.username} remain untouched.",
+          "This permanently deletes all messages you sent for both you and @${peer.username}.",
           color = TextSecondary,
         )
       },
@@ -759,7 +925,7 @@ fun ChatScreen(
         ) {
           Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Delete All")
+          Text("Delete for Everyone")
         }
       },
       dismissButton = {
@@ -768,30 +934,71 @@ fun ChatScreen(
     )
   }
 
-  if (messageToDelete != null) {
+  val deleteTarget = messageToDelete
+  if (deleteTarget != null) {
+    val deleteIsMine = deleteTarget.senderId == currentUserId
     AlertDialog(
       onDismissRequest = { messageToDelete = null },
       containerColor = Obsidian850,
       title = { Text("Delete Message?") },
-      text = { Text("This removes your message from this private chat.", color = TextSecondary) },
-      confirmButton = {
-        Button(
-          onClick = {
-            val id = messageToDelete?.id
-            messageToDelete = null
-            if (!id.isNullOrBlank()) onDeleteMessage(id)
-          },
-          colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
-          modifier = Modifier.testTag("confirm_delete_message_button"),
-        ) {
-          Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text("Delete")
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text =
+              if (deleteIsMine) "Choose whether to delete this message for everyone or only for you."
+              else "Remove this message from your view?",
+            color = TextSecondary,
+          )
+          if (deleteIsMine) {
+            Button(
+              onClick = {
+                val id = deleteTarget.id
+                messageToDelete = null
+                if (id.isNotBlank()) onDeleteMessage(id)
+              },
+              colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("delete_for_everyone_button"),
+            ) {
+              Text("Delete for Everyone")
+            }
+          }
+          OutlinedButton(
+            onClick = {
+              val id = deleteTarget.id
+              messageToDelete = null
+              if (id.isNotBlank()) onDeleteMessageForMe(id)
+            },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("delete_for_me_button"),
+          ) {
+            Text("Delete for Me", color = RoseAlert)
+          }
         }
       },
-      dismissButton = {
+      confirmButton = {
         TextButton(onClick = { messageToDelete = null }) { Text("Cancel") }
       },
+    )
+  }
+
+  if (showWallpaperDialog) {
+    ChatWallpaperPickerDialog(
+      title = "Chat Wallpaper",
+      currentSpec = wallpaperSpec,
+      currentDimPercent = wallpaperDimPercent,
+      allowPerChat = true,
+      onSaveCustomImage = onSaveCustomWallpaper,
+      onApplyForThisChat = { spec, dim ->
+        showWallpaperDialog = false
+        onSetChatWallpaper(spec, dim)
+      },
+      onApplyForAllChats = { spec, dim ->
+        showWallpaperDialog = false
+        onSetDefaultWallpaper(spec, dim)
+      },
+      onDismiss = { showWallpaperDialog = false },
     )
   }
 
@@ -975,6 +1182,13 @@ private fun MessageBubble(
           modifier = Modifier.align(Alignment.End),
           verticalAlignment = Alignment.CenterVertically,
         ) {
+          if (message.editedAt != null) {
+            Text(
+              text = "Edited · ",
+              style = MaterialTheme.typography.labelSmall,
+              color = Color.White.copy(alpha = 0.68f),
+            )
+          }
           Text(
             text = TimeFormatters.formatMessageTime(message.createdAt),
             style = MaterialTheme.typography.labelSmall,

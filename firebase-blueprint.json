@@ -99,6 +99,7 @@
         "status": { "type": "string", "enum": ["SENT", "DELIVERED", "SEEN"] },
         "deliveredAt": { "type": "string", "format": "date-time" },
         "seenAt": { "type": "string", "format": "date-time" },
+        "editedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

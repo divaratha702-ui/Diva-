@@ -50,20 +50,26 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Photo
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -81,6 +87,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -100,6 +108,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.UserLocalPreferences
 import com.example.data.media.MediaUtils
 import com.example.data.model.ApprovalStatus
 import com.example.data.model.CallSession
@@ -110,6 +119,7 @@ import com.example.data.model.UserDirectory
 import com.example.data.model.UserPrivate
 import com.example.data.model.UserReport
 import com.example.data.model.UserRole
+import com.example.ui.chat.ChatWallpaperPickerDialog
 import com.example.ui.components.AvatarPreset
 import com.example.ui.components.AvatarView
 import com.example.ui.components.TimeFormatters
@@ -140,8 +150,16 @@ fun HomeScreen(
   calls: List<CallSession>,
   adminUsers: List<UserDirectory>,
   adminReports: List<UserReport>,
+  appLockEnabled: Boolean = false,
+  defaultWallpaperSpec: String = UserLocalPreferences.DEFAULT_WALLPAPER_SPEC,
+  wallpaperDimPercent: Int = 38,
+  onToggleAppLock: (Boolean) -> Unit = {},
+  onSaveCustomWallpaper: suspend (Uri) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
+  onSetDefaultWallpaper: (String, Int) -> Unit = { _, _ -> },
   onOpenChat: (UserDirectory) -> Unit,
   onStartCall: (UserDirectory, CallType) -> Unit,
+  onClearChatForMe: (String) -> Unit = {},
+  onDeleteChatForMe: (String) -> Unit = {},
   onClearMyMessages: (String) -> Unit = {},
   onUnblockUser: (String, String) -> Unit,
   onUpdateProfile: (String, String, String?, String, () -> Unit) -> Unit,
@@ -153,6 +171,7 @@ fun HomeScreen(
   var selectedTab by remember { mutableIntStateOf(0) }
   var showSearchUsersSheet by remember { mutableStateOf(false) }
   var showAdminSheet by remember { mutableStateOf(false) }
+  var showDefaultWallpaperDialog by remember { mutableStateOf(false) }
 
   BackHandler(enabled = selectedTab != 0) { selectedTab = 0 }
 
@@ -323,8 +342,14 @@ fun HomeScreen(
                   conversations = conversations,
                   usersByUid = usersByUid,
                   blockedByMe = blocks.first,
+                  appLockEnabled = appLockEnabled,
+                  onToggleAppLock = onToggleAppLock,
+                  onOpenWallpaperPicker = { showDefaultWallpaperDialog = true },
+                  onLockApp = onLockApp,
                   onOpenSearchUsers = { showSearchUsersSheet = true },
                   onOpenChat = onOpenChat,
+                  onClearChatForMe = onClearChatForMe,
+                  onDeleteChatForMe = onDeleteChatForMe,
                   onClearMyMessages = onClearMyMessages,
                   onOpenAdminConsole = if (isAdmin) ({ showAdminSheet = true }) else null,
                   adminBadgeCount = adminBadgeCount,
@@ -342,6 +367,9 @@ fun HomeScreen(
                   blockedIds = blocks.first,
                   usersByUid = usersByUid,
                   adminBadgeCount = adminBadgeCount,
+                  appLockEnabled = appLockEnabled,
+                  onToggleAppLock = onToggleAppLock,
+                  onOpenWallpaperPicker = { showDefaultWallpaperDialog = true },
                   onUnblockUser = onUnblockUser,
                   onUpdateProfile = onUpdateProfile,
                   onOpenAdminConsole = if (isAdmin) ({ showAdminSheet = true }) else null,
@@ -395,6 +423,20 @@ fun HomeScreen(
       )
     }
   }
+  if (showDefaultWallpaperDialog) {
+    ChatWallpaperPickerDialog(
+      title = "Default Chat Wallpaper",
+      currentSpec = defaultWallpaperSpec,
+      currentDimPercent = wallpaperDimPercent,
+      allowPerChat = false,
+      onSaveCustomImage = onSaveCustomWallpaper,
+      onApplyForAllChats = { spec, dim ->
+        showDefaultWallpaperDialog = false
+        onSetDefaultWallpaper(spec, dim)
+      },
+      onDismiss = { showDefaultWallpaperDialog = false },
+    )
+  }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -404,14 +446,21 @@ private fun ChatsInboxTab(
   conversations: List<Conversation>,
   usersByUid: Map<String, UserDirectory>,
   blockedByMe: Set<String>,
+  appLockEnabled: Boolean,
+  onToggleAppLock: (Boolean) -> Unit,
+  onOpenWallpaperPicker: () -> Unit,
+  onLockApp: () -> Unit,
   onOpenSearchUsers: () -> Unit,
   onOpenChat: (UserDirectory) -> Unit,
+  onClearChatForMe: (String) -> Unit,
+  onDeleteChatForMe: (String) -> Unit,
   onClearMyMessages: (String) -> Unit,
   onOpenAdminConsole: (() -> Unit)?,
   adminBadgeCount: Int,
 ) {
   var filterQuery by remember { mutableStateOf("") }
   var selectedConvForAction by remember { mutableStateOf<Pair<Conversation, UserDirectory>?>(null) }
+  var inboxMenuExpanded by remember { mutableStateOf(false) }
 
   Column(modifier = Modifier.fillMaxSize()) {
     Row(
@@ -466,9 +515,65 @@ private fun ChatsInboxTab(
         ) {
           Icon(
             imageVector = Icons.Rounded.PersonSearch,
-            contentDescription = "Search users by username",
+            contentDescription = "Find member by ID",
             tint = MaterialTheme.colorScheme.onBackground,
           )
+        }
+        Box {
+          IconButton(
+            onClick = { inboxMenuExpanded = true },
+            modifier = Modifier.testTag("inbox_more_menu"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.MoreVert,
+              contentDescription = "Chatgram settings menu",
+              tint = TextSecondary,
+            )
+          }
+          DropdownMenu(
+            expanded = inboxMenuExpanded,
+            onDismissRequest = { inboxMenuExpanded = false },
+            containerColor = Obsidian850,
+          ) {
+            DropdownMenuItem(
+              text = {
+                Text(
+                  if (appLockEnabled) "App Password Lock: ON" else "App Password Lock: OFF",
+                  color = if (appLockEnabled) EmeraldOnline else MaterialTheme.colorScheme.onSurface,
+                )
+              },
+              leadingIcon = {
+                Icon(
+                  Icons.Rounded.Lock,
+                  contentDescription = null,
+                  tint = if (appLockEnabled) EmeraldOnline else TextSecondary,
+                )
+              },
+              onClick = {
+                inboxMenuExpanded = false
+                onToggleAppLock(!appLockEnabled)
+              },
+              modifier = Modifier.testTag("inbox_menu_app_lock_toggle"),
+            )
+            DropdownMenuItem(
+              text = { Text("Chat Wallpaper") },
+              leadingIcon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null, tint = Amethyst300) },
+              onClick = {
+                inboxMenuExpanded = false
+                onOpenWallpaperPicker()
+              },
+              modifier = Modifier.testTag("inbox_menu_wallpaper"),
+            )
+            DropdownMenuItem(
+              text = { Text("Lock App Now") },
+              leadingIcon = { Icon(Icons.Rounded.Security, contentDescription = null, tint = Amethyst300) },
+              onClick = {
+                inboxMenuExpanded = false
+                onLockApp()
+              },
+              modifier = Modifier.testTag("inbox_menu_lock_now"),
+            )
+          }
         }
       }
     }
@@ -673,26 +778,53 @@ private fun ChatsInboxTab(
       containerColor = Obsidian850,
       title = { Text("Chat with @${peer.username}") },
       text = {
-        Text(
-          "Delete all messages you sent in this conversation? Messages sent by ${peer.displayName} will remain.",
-          color = TextSecondary,
-        )
-      },
-      confirmButton = {
-        Button(
-          onClick = {
-            selectedConvForAction = null
-            onClearMyMessages(conv.id)
-          },
-          colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
-          modifier = Modifier.testTag("inbox_clear_my_messages_button"),
-        ) {
-          Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text("Delete My Messages")
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text = "Manage messages in this conversation:",
+            color = TextSecondary,
+          )
+          OutlinedButton(
+            onClick = {
+              selectedConvForAction = null
+              onClearChatForMe(conv.id)
+            },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, ObsidianOutline),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("inbox_clear_chat_for_me_button"),
+          ) {
+            Icon(Icons.Rounded.DeleteSweep, contentDescription = null, tint = Amethyst300, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Clear Chat (For Me)", color = MaterialTheme.colorScheme.onSurface)
+          }
+          Button(
+            onClick = {
+              selectedConvForAction = null
+              onDeleteChatForMe(conv.id)
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("inbox_delete_chat_button"),
+          ) {
+            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Delete Chat (For Me)")
+          }
+          OutlinedButton(
+            onClick = {
+              selectedConvForAction = null
+              onClearMyMessages(conv.id)
+            },
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("inbox_clear_my_messages_button"),
+          ) {
+            Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = RoseAlert, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Delete My Sent (Everyone)", color = RoseAlert)
+          }
         }
       },
-      dismissButton = {
+      confirmButton = {
         TextButton(onClick = { selectedConvForAction = null }) { Text("Cancel") }
       },
     )
@@ -709,36 +841,34 @@ private fun SearchUsersSheet(
   onVideoCall: (UserDirectory) -> Unit,
 ) {
   var searchQuery by remember { mutableStateOf("") }
+  val cleanQuery = remember(searchQuery) { searchQuery.trim().removePrefix("@").lowercase() }
   val candidates =
-    remember(approvedUsers, currentUid, searchQuery) {
-      val q = searchQuery.trim().removePrefix("@").lowercase()
-      approvedUsers
-        .filter { it.uid != currentUid }
-        .filter {
-          q.isEmpty() ||
-            it.usernameLower.contains(q) ||
-            it.displayName.lowercase().contains(q)
-        }
+    remember(approvedUsers, currentUid, cleanQuery) {
+      if (cleanQuery.length < 3) {
+        emptyList()
+      } else {
+        approvedUsers.filter { it.uid != currentUid && it.usernameLower == cleanQuery }
+      }
     }
 
   Column(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
   ) {
     Text(
-      text = "Find Approved Members",
+      text = "Find Member by ID",
       style = MaterialTheme.typography.headlineSmall,
       color = MaterialTheme.colorScheme.onSurface,
     )
     Text(
-      text = "Search by @username to start a private conversation or call.",
+      text = "Members are private. Enter their exact @username ID to connect.",
       style = MaterialTheme.typography.bodySmall,
       color = TextSecondary,
     )
     Spacer(modifier = Modifier.height(12.dp))
     OutlinedTextField(
       value = searchQuery,
-      onValueChange = { searchQuery = it },
-      placeholder = { Text("Search @username...") },
+      onValueChange = { searchQuery = it.take(30) },
+      placeholder = { Text("Enter exact @username ID...") },
       leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = Amethyst300) },
       singleLine = true,
       shape = RoundedCornerShape(16.dp),
@@ -753,13 +883,35 @@ private fun SearchUsersSheet(
     )
     Spacer(modifier = Modifier.height(14.dp))
 
-    if (candidates.isEmpty()) {
+    if (cleanQuery.isEmpty()) {
+      Box(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          Icon(
+            imageVector = Icons.Rounded.Lock,
+            contentDescription = null,
+            tint = Amethyst300,
+            modifier = Modifier.size(28.dp),
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          Text(
+            text = "Type exact @username ID above to find someone.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextMuted,
+          )
+        }
+      }
+    } else if (candidates.isEmpty()) {
       Box(
         modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
         contentAlignment = Alignment.Center,
       ) {
         Text(
-          text = "No approved users match that username yet.",
+          text =
+            if (cleanQuery.length < 3) "Enter at least 3 characters of the exact @username ID."
+            else "No approved member found with ID @$cleanQuery.",
           style = MaterialTheme.typography.bodyMedium,
           color = TextMuted,
         )
@@ -995,6 +1147,9 @@ private fun ProfileTab(
   blockedIds: Set<String>,
   usersByUid: Map<String, UserDirectory>,
   adminBadgeCount: Int,
+  appLockEnabled: Boolean,
+  onToggleAppLock: (Boolean) -> Unit,
+  onOpenWallpaperPicker: () -> Unit,
   onUnblockUser: (String, String) -> Unit,
   onUpdateProfile: (String, String, String?, String, () -> Unit) -> Unit,
   onOpenAdminConsole: (() -> Unit)?,
@@ -1162,6 +1317,84 @@ private fun ProfileTab(
           }
           if (adminBadgeCount > 0) {
             Badge(containerColor = Amethyst500) { Text("$adminBadgeCount") }
+          }
+        }
+      }
+    }
+
+    Spacer(modifier = Modifier.height(14.dp))
+
+    Surface(
+      shape = RoundedCornerShape(20.dp),
+      color = Obsidian850,
+      border = BorderStroke(1.dp, Obsidian700),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Icon(Icons.Rounded.Lock, contentDescription = null, tint = Amethyst300, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+              Text(
+                text = "App Password Lock",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text =
+                  if (appLockEnabled) "ON — Ask password when opening app"
+                  else "OFF — Open directly after Google Sign-In",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (appLockEnabled) EmeraldOnline else TextMuted,
+              )
+            }
+          }
+          Switch(
+            checked = appLockEnabled,
+            onCheckedChange = onToggleAppLock,
+            colors =
+              SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Amethyst500,
+              ),
+            modifier = Modifier.testTag("profile_app_lock_switch"),
+          )
+        }
+
+        Surface(
+          onClick = onOpenWallpaperPicker,
+          shape = RoundedCornerShape(14.dp),
+          color = Obsidian800,
+          border = BorderStroke(1.dp, Obsidian700),
+          modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("profile_wallpaper_button"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Icon(Icons.Rounded.Wallpaper, contentDescription = null, tint = Amethyst300, modifier = Modifier.size(20.dp))
+              Spacer(modifier = Modifier.width(10.dp))
+              Column {
+                Text(
+                  text = "Chat Wallpaper",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = "Choose theme or custom gallery photo",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = TextSecondary,
+                )
+              }
+            }
+            Text("Change", style = MaterialTheme.typography.labelLarge, color = Amethyst300)
           }
         }
       }

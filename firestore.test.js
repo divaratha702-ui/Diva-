@@ -307,6 +307,40 @@ test("1-to-1 Conversations & Messages: participants chat, receipts advance, thir
       updatedAt: pastDate(100),
     })
   );
+
+  // Alice can edit her own TEXT message
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").update({
+      text: "Hey Bob (edited)",
+      editedAt: pastDate(50),
+      updatedAt: pastDate(50),
+    })
+  );
+
+  // Bob (recipient) cannot edit Alice's text
+  await assertFails(
+    bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").update({
+      text: "Tampered",
+      editedAt: pastDate(40),
+      updatedAt: pastDate(40),
+    })
+  );
+
+  // Alice (sender) cannot spoof receipt status
+  await assertFails(
+    aliceDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").update({
+      status: "SENT",
+      updatedAt: pastDate(30),
+    })
+  );
+
+  // Alice can delete her own message, Bob cannot delete Alice's message
+  await assertFails(
+    bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").delete()
+  );
 });
 
 test("Blocks & Reports: blocked user cannot message or call; reports isolated", async () => {

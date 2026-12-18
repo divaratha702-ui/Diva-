@@ -51,6 +51,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.firestore.AuthRepository
 import com.example.data.firestore.CallRepository
 import com.example.data.firestore.ChatRepository
+import com.example.data.local.ChatgramPreferencesStore
 import com.example.data.model.ApprovalStatus
 import com.example.data.model.CallSession
 import com.example.data.model.CallType
@@ -173,12 +174,14 @@ private fun AuthenticatedChatgramRoot(
               callRepository = CallRepository(db),
               currentUserId = currentUserId,
               notificationManager = ChatgramNotificationManager(app),
+              preferencesStore = ChatgramPreferencesStore(app),
             )
           }
         },
     )
 
   val userState by vm.userPrivateState.collectAsStateWithLifecycle()
+  val localPrefs by vm.localPrefs.collectAsStateWithLifecycle()
   val isSessionUnlocked by vm.isSessionUnlocked.collectAsStateWithLifecycle()
   val approvedUsers by vm.approvedUsers.collectAsStateWithLifecycle()
   val conversations by vm.conversations.collectAsStateWithLifecycle()
@@ -364,6 +367,11 @@ private fun AuthenticatedChatgramRoot(
           account.approvalEnum != ApprovalStatus.APPROVED -> {
             ApprovalPendingScreen(user = account, onSignOut = handleSignOut)
           }
+          !localPrefs.loaded -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+              CircularProgressIndicator(color = Amethyst400)
+            }
+          }
           !isSessionUnlocked -> {
             UsernamePasswordLoginScreen(
               user = account,
@@ -383,6 +391,8 @@ private fun AuthenticatedChatgramRoot(
                 currentUserId = currentUserId,
                 peer = currentPeer,
                 messagesState = activeMessages,
+                wallpaperSpec = localPrefs.effectiveWallpaperFor(convId),
+                wallpaperDimPercent = localPrefs.wallpaperDimPercent,
                 isBlockedByMe = blocks.first.contains(currentPeer.uid),
                 isBlockedByPeer = blocks.second.contains(currentPeer.uid),
                 onBack = {
@@ -394,9 +404,27 @@ private fun AuthenticatedChatgramRoot(
                 onSendVoice = { b64, dur, wave ->
                   vm.sendVoiceMessage(convId, currentPeer.uid, b64, dur, wave)
                 },
+                onEditMessage = { msgId, newText ->
+                  vm.editOwnTextMessage(convId, msgId, newText)
+                },
                 onMarkSeen = { msgs -> vm.markSeenForConversation(convId, msgs) },
                 onDeleteMessage = { msgId -> vm.deleteOwnMessage(convId, msgId) },
+                onDeleteMessageForMe = { msgId -> vm.deleteMessageForMe(msgId) },
+                onClearChatForMe = { vm.clearChatForMe(convId) },
+                onDeleteChatForMe = {
+                  vm.deleteChatForMe(convId)
+                  activePeerUid = null
+                },
                 onClearMyMessages = { vm.clearMyMessages(convId) },
+                onSaveCustomWallpaper = { uri ->
+                  vm.saveCustomWallpaperFromUri(uri, "chat_$convId")
+                },
+                onSetChatWallpaper = { spec, dim ->
+                  vm.setConversationWallpaper(convId, spec, dim)
+                },
+                onSetDefaultWallpaper = { spec, dim ->
+                  vm.setDefaultWallpaper(spec, dim)
+                },
                 onStartCall = { type -> launchCallWithPermissions(currentPeer, type) },
                 onBlockUser = { vm.blockUser(currentPeer) },
                 onUnblockUser = { vm.unblockUser(currentPeer.uid, currentPeer.username) },
@@ -414,11 +442,23 @@ private fun AuthenticatedChatgramRoot(
                 calls = calls,
                 adminUsers = adminUsers,
                 adminReports = adminReports,
+                appLockEnabled = localPrefs.appLockEnabled,
+                defaultWallpaperSpec = localPrefs.defaultWallpaperSpec,
+                wallpaperDimPercent = localPrefs.wallpaperDimPercent,
+                onToggleAppLock = { enabled -> vm.setAppLockEnabled(enabled) },
+                onSaveCustomWallpaper = { uri ->
+                  vm.saveCustomWallpaperFromUri(uri, "default")
+                },
+                onSetDefaultWallpaper = { spec, dim ->
+                  vm.setDefaultWallpaper(spec, dim)
+                },
                 onOpenChat = { peer ->
                   activePeerUid = peer.uid
                   vm.openConversationWithPeer(peer.uid) {}
                 },
                 onStartCall = { peer, type -> launchCallWithPermissions(peer, type) },
+                onClearChatForMe = { cId -> vm.clearChatForMe(cId) },
+                onDeleteChatForMe = { cId -> vm.deleteChatForMe(cId) },
                 onClearMyMessages = { convId -> vm.clearMyMessages(convId) },
                 onUnblockUser = { uid, uname -> vm.unblockUser(uid, uname) },
                 onUpdateProfile = { name, bio, b64, preset, done ->

@@ -125,7 +125,7 @@ service cloud.firestore {
              data.keys().hasOnly([
                'conversationId', 'participantUids', 'senderId', 'recipientId',
                'type', 'text', 'mediaBase64', 'durationMs', 'waveform',
-               'status', 'deliveredAt', 'seenAt', 'createdAt', 'updatedAt'
+               'status', 'deliveredAt', 'seenAt', 'editedAt', 'createdAt', 'updatedAt'
              ]) &&
              data.conversationId is string && isValidId(data.conversationId) &&
              data.participantUids is list &&
@@ -143,6 +143,7 @@ service cloud.firestore {
              data.status in ['SENT', 'DELIVERED', 'SEEN'] &&
              (!('deliveredAt' in data) || (data.deliveredAt is timestamp && data.deliveredAt <= request.time)) &&
              (!('seenAt' in data) || (data.seenAt is timestamp && data.seenAt <= request.time)) &&
+             (!('editedAt' in data) || (data.editedAt is timestamp && data.editedAt <= request.time)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -354,11 +355,22 @@ service cloud.firestore {
                          incoming().senderId == existing().senderId &&
                          incoming().recipientId == existing().recipientId &&
                          incoming().type == existing().type &&
-                         incoming().text == existing().text &&
                          incoming().createdAt == existing().createdAt &&
-                         request.auth.uid == existing().recipientId &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveredAt', 'seenAt', 'updatedAt']) &&
-                         (existing().status != 'SEEN' || incoming().status == 'SEEN');
+                         (
+                           (
+                             request.auth.uid == existing().recipientId &&
+                             incoming().text == existing().text &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveredAt', 'seenAt', 'updatedAt']) &&
+                             (existing().status != 'SEEN' || incoming().status == 'SEEN')
+                           ) ||
+                           (
+                             request.auth.uid == existing().senderId &&
+                             existing().type == 'TEXT' &&
+                             incoming().status == existing().status &&
+                             incoming().text.size() >= 1 &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt', 'updatedAt'])
+                           )
+                         );
         allow delete: if isSignedIn() && isValidId(messageId) && existing().senderId == request.auth.uid;
       }
     }

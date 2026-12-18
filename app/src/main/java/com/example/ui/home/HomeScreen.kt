@@ -500,7 +500,7 @@ private fun ChatsInboxTab(
           )
           Spacer(modifier = Modifier.width(6.dp))
           Text(
-            text = "@${currentUser.username} · Private 1-on-1",
+            text = "@${currentUser.username} · Private · v2.0",
             style = MaterialTheme.typography.bodySmall,
             color = Amethyst300,
           )

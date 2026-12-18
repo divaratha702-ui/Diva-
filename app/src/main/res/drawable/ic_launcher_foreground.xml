@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/app_icon_foreground_1797525328266"
+        android:drawable="@drawable/chatgram_custom_icon"
         android:gravity="center" />
 </layer-list>

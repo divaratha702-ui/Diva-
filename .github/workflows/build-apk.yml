@@ -39,6 +39,21 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Prepare google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              echo "Restored app/google-services.json from GitHub Secret."
+            else
+              echo "ERROR: app/google-services.json is missing."
+              echo "Add a GitHub Actions secret named GOOGLE_SERVICES_JSON with the contents of app/google-services.json."
+              exit 1
+            fi
+          fi
+
       - name: Prepare debug keystore
         run: |
           if [ -f debug.keystore.base64 ]; then
@@ -54,9 +69,9 @@ jobs:
         run: |
           if [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x gradlew
-            ./gradlew :app:assembleDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" --stacktrace
+            ./gradlew :app:assembleDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g"
           else
-            gradle :app:assembleDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g" --stacktrace
+            gradle :app:assembleDebug --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g"
           fi
 
       - name: Upload Chatgram APK

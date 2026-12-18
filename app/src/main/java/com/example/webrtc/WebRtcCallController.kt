@@ -33,7 +33,7 @@ class WebRtcCallController(
   private val context: Context,
   private val onLocalIceCandidate: (sdpMid: String, sdpMLineIndex: Int, candidate: String) -> Unit,
 ) {
-  val eglBase: EglBase = EglBase.create()
+  val eglBase: EglBase? = runCatching { EglBase.create() }.getOrNull()
 
   private var factory: PeerConnectionFactory? = null
   private var peerConnection: PeerConnection? = null
@@ -71,8 +71,9 @@ class WebRtcCallController(
         PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
           .createInitializationOptions()
       )
-      val encoderFactory = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
-      val decoderFactory = DefaultVideoDecoderFactory(eglBase.eglBaseContext)
+      val eglCtx = eglBase?.eglBaseContext
+      val encoderFactory = DefaultVideoEncoderFactory(eglCtx, true, true)
+      val decoderFactory = DefaultVideoDecoderFactory(eglCtx)
       val pf =
         PeerConnectionFactory.builder()
           .setVideoEncoderFactory(encoderFactory)
@@ -151,7 +152,7 @@ class WebRtcCallController(
         val capturer = enumerator.createCapturer(frontCam, null)
         if (capturer != null) {
           videoCapturer = capturer
-          val textureHelper = SurfaceTextureHelper.create("ChatgramCapture", eglBase.eglBaseContext)
+          val textureHelper = SurfaceTextureHelper.create("ChatgramCapture", eglBase?.eglBaseContext)
           surfaceTextureHelper = textureHelper
           val vSource = pf.createVideoSource(capturer.isScreencast)
           videoSource = vSource
@@ -171,8 +172,9 @@ class WebRtcCallController(
 
   fun attachLocalRenderer(renderer: SurfaceViewRenderer) {
     localRenderer = renderer
+    val ctx = eglBase?.eglBaseContext ?: return
     runCatching {
-      renderer.init(eglBase.eglBaseContext, null)
+      renderer.init(ctx, null)
       renderer.setMirror(true)
       renderer.setZOrderMediaOverlay(true)
       localVideoTrack?.addSink(renderer)
@@ -181,8 +183,9 @@ class WebRtcCallController(
 
   fun attachRemoteRenderer(renderer: SurfaceViewRenderer) {
     remoteRenderer = renderer
+    val ctx = eglBase?.eglBaseContext ?: return
     runCatching {
-      renderer.init(eglBase.eglBaseContext, null)
+      renderer.init(ctx, null)
       remoteVideoTrack?.addSink(renderer)
     }
   }
@@ -337,7 +340,7 @@ class WebRtcCallController(
     runCatching { peerConnection?.close() }
     runCatching { peerConnection?.dispose() }
     runCatching { factory?.dispose() }
-    runCatching { eglBase.release() }
+    runCatching { eglBase?.release() }
     peerConnection = null
     factory = null
     videoCapturer = null

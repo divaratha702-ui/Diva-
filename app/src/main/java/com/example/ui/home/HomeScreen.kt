@@ -1,6 +1,7 @@
 package com.example.ui.home
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -147,6 +149,8 @@ fun HomeScreen(
   var selectedTab by remember { mutableIntStateOf(0) }
   var showSearchUsersSheet by remember { mutableStateOf(false) }
   var showAdminSheet by remember { mutableStateOf(false) }
+
+  BackHandler(enabled = selectedTab != 0) { selectedTab = 0 }
 
   val usersByUid = remember(approvedUsers) { approvedUsers.associateBy { it.uid } }
   val isAdmin = currentUser.roleEnum == UserRole.ADMIN
@@ -1270,25 +1274,31 @@ private fun AdminConsoleSheet(
         onClick = { tab = 0 },
         shape = RoundedCornerShape(12.dp),
         color = if (tab == 0) Amethyst500 else Obsidian800,
+        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
       ) {
-        Text(
-          text = "Approvals (${pending.size})",
-          style = MaterialTheme.typography.labelLarge,
-          color = Color.White,
-          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-        )
+        Box(contentAlignment = Alignment.Center) {
+          Text(
+            text = "Approvals (${pending.size})",
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+          )
+        }
       }
       Surface(
         onClick = { tab = 1 },
         shape = RoundedCornerShape(12.dp),
         color = if (tab == 1) Amethyst500 else Obsidian800,
+        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
       ) {
-        Text(
-          text = "Reports (${reports.count { it.status == "OPEN" }})",
-          style = MaterialTheme.typography.labelLarge,
-          color = Color.White,
-          modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-        )
+        Box(contentAlignment = Alignment.Center) {
+          Text(
+            text = "Reports (${reports.count { it.status == "OPEN" }})",
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+          )
+        }
       }
     }
 

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -413,7 +414,7 @@ fun ChatScreen(
               onToggleVoice = {
                 val b64 = msg.mediaBase64
                 if (!b64.isNullOrBlank()) {
-                  voicePlayer.togglePlay(msg.id, b64)
+                  scope.launch { voicePlayer.togglePlay(msg.id, b64) }
                 }
               },
               onImageClick = { b64 -> fullScreenImageBase64 = b64 },
@@ -504,9 +505,11 @@ fun ChatScreen(
           Surface(
             onClick = {
               isRecording = false
-              voiceRecorder.stopAndEncode()
-                .onSuccess { res -> onSendVoice(res.base64, res.durationMs, res.waveform) }
-                .onFailure { err -> onShowToast(err.localizedMessage ?: "Voice note failed") }
+              scope.launch {
+                voiceRecorder.stopAndEncode()
+                  .onSuccess { res -> onSendVoice(res.base64, res.durationMs, res.waveform) }
+                  .onFailure { err -> onShowToast(err.localizedMessage ?: "Voice note failed") }
+              }
             },
             shape = CircleShape,
             color = Amethyst500,
@@ -897,7 +900,7 @@ private fun ReportUserDialog(
             shape = RoundedCornerShape(12.dp),
             color = if (active) Amethyst900 else Obsidian800,
             border = BorderStroke(1.dp, if (active) Amethyst400 else Obsidian700),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
           ) {
             Text(
               text = reason,

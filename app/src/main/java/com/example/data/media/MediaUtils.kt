@@ -141,26 +141,29 @@ class VoiceRecorderHelper(private val context: Context) {
   fun currentDurationMs(): Long =
     if (startTimeMs == 0L) 0L else (System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L)
 
-  fun stopAndEncode(): Result<VoiceRecordingResult> = runCatching {
-    val mr = recorder ?: error("No active recording")
-    val file = outputFile ?: error("Missing audio file")
-    val duration = currentDurationMs().coerceAtLeast(400L)
-    runCatching { mr.stop() }
-    runCatching { mr.release() }
-    recorder = null
-    startTimeMs = 0L
+  suspend fun stopAndEncode(): Result<VoiceRecordingResult> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val mr = recorder ?: error("No active recording")
+        val file = outputFile ?: error("Missing audio file")
+        val duration = currentDurationMs().coerceAtLeast(400L)
+        runCatching { mr.stop() }
+        runCatching { mr.release() }
+        recorder = null
+        startTimeMs = 0L
 
-    val bytes = file.readBytes()
-    file.delete()
-    outputFile = null
-    if (bytes.isEmpty()) error("Recorded voice note was empty")
-    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-    if (b64.length > 340_000) error("Voice message exceeds maximum length")
-    val bars =
-      if (amplitudes.isEmpty()) List(20) { 35L }
-      else amplitudes.takeLast(24).ifEmpty { listOf(30L) }
-    VoiceRecordingResult(base64 = b64, durationMs = duration, waveform = bars)
-  }
+        val bytes = file.readBytes()
+        file.delete()
+        outputFile = null
+        if (bytes.isEmpty()) error("Recorded voice note was empty")
+        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        if (b64.length > 340_000) error("Voice message exceeds maximum length")
+        val bars =
+          if (amplitudes.isEmpty()) List(20) { 35L }
+          else amplitudes.takeLast(24).ifEmpty { listOf(30L) }
+        VoiceRecordingResult(base64 = b64, durationMs = duration, waveform = bars)
+      }
+    }
 
   fun stopAndDiscard() {
     runCatching { recorder?.stop() }
@@ -189,29 +192,31 @@ class VoicePlayerManager(private val context: Context) {
   private val _progress = MutableStateFlow(0f)
   val progress: StateFlow<Float> = _progress.asStateFlow()
 
-  fun togglePlay(messageId: String, base64: String) {
+  suspend fun togglePlay(messageId: String, base64: String) {
     if (_playingMessageId.value == messageId) {
       stop()
       return
     }
     stop()
-    runCatching {
-      val bytes = Base64.decode(base64, Base64.DEFAULT)
-      val file = File(context.cacheDir, "play_$messageId.m4a")
-      file.writeBytes(bytes)
-      tempFile = file
-      val mp = MediaPlayer()
-      mp.setDataSource(file.absolutePath)
-      mp.prepare()
-      mp.setOnCompletionListener {
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        val file = File(context.cacheDir, "play_$messageId.m4a")
+        file.writeBytes(bytes)
+        tempFile = file
+        val mp = MediaPlayer()
+        mp.setDataSource(file.absolutePath)
+        mp.prepare()
+        mp.setOnCompletionListener {
+          stop()
+        }
+        mp.start()
+        player = mp
+        _playingMessageId.value = messageId
+        _progress.value = 0f
+      }.onFailure {
         stop()
       }
-      mp.start()
-      player = mp
-      _playingMessageId.value = messageId
-      _progress.value = 0f
-    }.onFailure {
-      stop()
     }
   }
 

@@ -1,7 +1,9 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -54,6 +56,7 @@ import com.example.data.model.CallSession
 import com.example.data.model.CallType
 import com.example.data.model.UiState
 import com.example.data.model.UserDirectory
+import com.example.notifications.ChatgramNotificationManager
 import com.example.ui.auth.ApprovalPendingScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.PrivateRegistrationScreen
@@ -80,14 +83,35 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 
 class MainActivity : ComponentActivity() {
+  private var notificationPeerUidState by mutableStateOf<String?>(null)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     if (FirebaseApp.getApps(this).isEmpty()) {
       FirebaseApp.initializeApp(this)
     }
+    notificationPeerUidState = extractNotificationPeerUid(intent)
     enableEdgeToEdge()
-    setContent { ChatgramTheme { AppContent() } }
+    setContent {
+      ChatgramTheme {
+        AppContent(
+          pendingNotificationPeerUid = notificationPeerUidState,
+          onConsumedNotificationPeerUid = { notificationPeerUidState = null },
+        )
+      }
+    }
   }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    extractNotificationPeerUid(intent)?.let { peerUid ->
+      notificationPeerUidState = peerUid
+    }
+  }
+
+  private fun extractNotificationPeerUid(intent: Intent?): String? =
+    intent?.getStringExtra(ChatgramNotificationManager.EXTRA_PEER_UID)?.takeIf { it.isNotBlank() }
 }
 
 private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
@@ -97,7 +121,11 @@ private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 }
 
 @Composable
-fun AppContent(auth: FirebaseAuth = Firebase.auth) {
+fun AppContent(
+  auth: FirebaseAuth = Firebase.auth,
+  pendingNotificationPeerUid: String? = null,
+  onConsumedNotificationPeerUid: () -> Unit = {},
+) {
   val currentUser by
     auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
   val user = currentUser
@@ -110,6 +138,8 @@ fun AppContent(auth: FirebaseAuth = Firebase.auth) {
         currentUserId = user.uid,
         googleDisplayName = user.displayName ?: "",
         googleEmail = user.email ?: "",
+        pendingNotificationPeerUid = pendingNotificationPeerUid,
+        onConsumedNotificationPeerUid = onConsumedNotificationPeerUid,
       )
     }
   }
@@ -120,6 +150,8 @@ private fun AuthenticatedChatgramRoot(
   currentUserId: String,
   googleDisplayName: String,
   googleEmail: String,
+  pendingNotificationPeerUid: String?,
+  onConsumedNotificationPeerUid: () -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -140,6 +172,7 @@ private fun AuthenticatedChatgramRoot(
               chatRepository = ChatRepository(db),
               callRepository = CallRepository(db),
               currentUserId = currentUserId,
+              notificationManager = ChatgramNotificationManager(app),
             )
           }
         },
@@ -225,12 +258,57 @@ private fun AuthenticatedChatgramRoot(
     }
   }
 
+  var askedNotificationPermission by remember { mutableStateOf(false) }
+  val notificationPermissionLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.RequestPermission(),
+      onResult = { granted ->
+        if (!granted) {
+          vm.showToast("Turn on Notifications in Settings to get message alerts")
+        }
+      },
+    )
+
+  LaunchedEffect(isSessionUnlocked) {
+    if (
+      isSessionUnlocked &&
+        !askedNotificationPermission &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    ) {
+      val granted =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+          PackageManager.PERMISSION_GRANTED
+      if (!granted) {
+        askedNotificationPermission = true
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      }
+    }
+  }
+
+  LaunchedEffect(pendingNotificationPeerUid, isSessionUnlocked, approvedUsers) {
+    val targetPeerUid = pendingNotificationPeerUid
+    if (!targetPeerUid.isNullOrBlank() && isSessionUnlocked) {
+      val exists = approvedUsers.any { it.uid == targetPeerUid }
+      if (exists) {
+        activePeerUid = targetPeerUid
+        vm.openConversationWithPeer(targetPeerUid) {}
+        onConsumedNotificationPeerUid()
+      }
+    }
+  }
+
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(lifecycleOwner, isSessionUnlocked) {
     val observer = LifecycleEventObserver { _, event ->
       when (event) {
-        Lifecycle.Event.ON_START -> if (isSessionUnlocked) vm.setPresence(true)
-        Lifecycle.Event.ON_STOP -> vm.setPresence(false)
+        Lifecycle.Event.ON_START -> {
+          vm.setAppForeground(true)
+          if (isSessionUnlocked) vm.setPresence(true)
+        }
+        Lifecycle.Event.ON_STOP -> {
+          vm.setAppForeground(false)
+          vm.setPresence(false)
+        }
         else -> {}
       }
     }
@@ -318,6 +396,7 @@ private fun AuthenticatedChatgramRoot(
                 },
                 onMarkSeen = { msgs -> vm.markSeenForConversation(convId, msgs) },
                 onDeleteMessage = { msgId -> vm.deleteOwnMessage(convId, msgId) },
+                onClearMyMessages = { vm.clearMyMessages(convId) },
                 onStartCall = { type -> launchCallWithPermissions(currentPeer, type) },
                 onBlockUser = { vm.blockUser(currentPeer) },
                 onUnblockUser = { vm.unblockUser(currentPeer.uid, currentPeer.username) },
@@ -340,6 +419,7 @@ private fun AuthenticatedChatgramRoot(
                   vm.openConversationWithPeer(peer.uid) {}
                 },
                 onStartCall = { peer, type -> launchCallWithPermissions(peer, type) },
+                onClearMyMessages = { convId -> vm.clearMyMessages(convId) },
                 onUnblockUser = { uid, uname -> vm.unblockUser(uid, uname) },
                 onUpdateProfile = { name, bio, b64, preset, done ->
                   vm.updateProfile(name, bio, b64, preset, done)

@@ -19,6 +19,7 @@ import com.example.data.model.UserDirectory
 import com.example.data.model.UserPrivate
 import com.example.data.model.UserReport
 import com.example.data.model.UserRole
+import com.example.notifications.ChatgramNotificationManager
 import com.example.webrtc.WebRtcCallController
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -42,6 +43,7 @@ class ChatgramViewModel(
   private val chatRepository: ChatRepository,
   private val callRepository: CallRepository,
   val currentUserId: String,
+  private val notificationManager: ChatgramNotificationManager? = null,
 ) : ViewModel() {
 
   val userPrivateState: StateFlow<UiState<UserPrivate?>> =
@@ -183,6 +185,11 @@ class ChatgramViewModel(
   private val _callElapsedSec = MutableStateFlow(0L)
   val callElapsedSec: StateFlow<Long> = _callElapsedSec.asStateFlow()
 
+  private val _isAppInForeground = MutableStateFlow(true)
+  private var hasMessageBaseline = false
+  private val lastKnownConvTimestamps = mutableMapOf<String, Long>()
+  private var lastNotifiedRingingCallId: String? = null
+
   private var callIceJob: Job? = null
   private var callTimerJob: Job? = null
   private var callWatcherJob: Job? = null
@@ -190,13 +197,104 @@ class ChatgramViewModel(
 
   init {
     viewModelScope.launch {
-      conversations.collect { convList ->
-        if (!_isSessionUnlocked.value) return@collect
-        convList
-          .filter { it.lastMessageSenderId != currentUserId && it.lastMessageSenderId.isNotBlank() }
-          .forEach { conv ->
-            launch { chatRepository.markConversationDelivered(conv.id) }
+      approvedUserFlow
+        .flatMapLatest { user ->
+          if (user == null) {
+            hasMessageBaseline = false
+            lastKnownConvTimestamps.clear()
+            flowOf<List<Conversation>?>(null)
+          } else {
+            chatRepository
+              .observeConversations(currentUserId)
+              .map<List<Conversation>, List<Conversation>?> { it }
+              .catch { emit(null) }
           }
+        }
+        .collect { convList ->
+          if (convList == null) return@collect
+
+          if (!hasMessageBaseline) {
+            convList.forEach { conv ->
+              lastKnownConvTimestamps[conv.id] = conv.lastMessageAt?.toDate()?.time ?: 0L
+            }
+            hasMessageBaseline = true
+          } else {
+            val usersByUid = approvedUsers.value.associateBy { it.uid }
+            convList.forEach { conv ->
+              val currentTsMs = conv.lastMessageAt?.toDate()?.time ?: 0L
+              val prevTsMs = lastKnownConvTimestamps[conv.id] ?: 0L
+              if (currentTsMs > prevTsMs) {
+                lastKnownConvTimestamps[conv.id] = currentTsMs
+                val fromPeer =
+                  conv.lastMessageSenderId.isNotBlank() &&
+                    conv.lastMessageSenderId != currentUserId &&
+                    conv.lastMessageType != "NONE"
+                val viewingThisChat =
+                  _isAppInForeground.value &&
+                    _isSessionUnlocked.value &&
+                    _activeConversationId.value == conv.id
+                if (fromPeer && !viewingThisChat) {
+                  val peer = usersByUid[conv.lastMessageSenderId]
+                  val preview =
+                    when (conv.lastMessageType) {
+                      "IMAGE" -> "Sent a photo"
+                      "VOICE" -> "Sent a voice message"
+                      else -> conv.lastMessageText.ifBlank { "New private message" }
+                    }
+                  notificationManager?.notifyNewMessage(
+                    conversationId = conv.id,
+                    senderUid = conv.lastMessageSenderId,
+                    senderDisplayName = peer?.displayName ?: "",
+                    senderUsername = peer?.username ?: "",
+                    previewText = preview,
+                    hideSensitiveContent = !_isSessionUnlocked.value,
+                  )
+                }
+              }
+            }
+          }
+
+          if (_isSessionUnlocked.value) {
+            convList
+              .filter {
+                it.lastMessageSenderId != currentUserId && it.lastMessageSenderId.isNotBlank()
+              }
+              .forEach { conv ->
+                launch { chatRepository.markConversationDelivered(conv.id) }
+              }
+          }
+        }
+    }
+
+    viewModelScope.launch {
+      incomingRingingCall.collect { call ->
+        if (call != null) {
+          val shouldNotify =
+            (!_isAppInForeground.value || !_isSessionUnlocked.value) &&
+              call.id != lastNotifiedRingingCallId
+          if (shouldNotify) {
+            notificationManager?.notifyIncomingCall(
+              callId = call.id,
+              callerDisplayName = call.callerDisplayName,
+              callerUsername = call.callerUsername,
+              isVideo = call.typeEnum == CallType.VIDEO,
+            )
+          }
+          lastNotifiedRingingCallId = call.id
+        } else {
+          lastNotifiedRingingCallId?.let { notificationManager?.cancelCallNotification(it) }
+          lastNotifiedRingingCallId = null
+        }
+      }
+    }
+  }
+
+  fun setAppForeground(inForeground: Boolean) {
+    _isAppInForeground.value = inForeground
+    if (inForeground) {
+      val openConv = _activeConversationId.value
+      if (!openConv.isNullOrBlank() && _isSessionUnlocked.value) {
+        notificationManager?.cancelMessageNotification(openConv)
       }
     }
   }
@@ -204,6 +302,7 @@ class ChatgramViewModel(
   fun unlockSession() {
     _isSessionUnlocked.value = true
     setPresence(true)
+    _activeConversationId.value?.let { notificationManager?.cancelMessageNotification(it) }
   }
 
   fun lockSession() {
@@ -230,6 +329,7 @@ class ChatgramViewModel(
         .ensureConversation(peerUid)
         .onSuccess { convId ->
           _activeConversationId.value = convId
+          notificationManager?.cancelMessageNotification(convId)
           onOpened(convId)
         }
         .onFailure { err ->
@@ -240,6 +340,9 @@ class ChatgramViewModel(
 
   fun setActiveConversationId(conversationId: String?) {
     _activeConversationId.value = conversationId
+    if (!conversationId.isNullOrBlank()) {
+      notificationManager?.cancelMessageNotification(conversationId)
+    }
   }
 
   fun markDeliveredForConversation(conversationId: String, messages: List<ChatMessage>) {
@@ -307,9 +410,27 @@ class ChatgramViewModel(
 
   fun deleteOwnMessage(conversationId: String, messageId: String) {
     viewModelScope.launch {
-      chatRepository.deleteOwnMessage(conversationId, messageId).onFailure { err ->
-        _toastMessage.value = err.localizedMessage ?: "Could not delete message"
-      }
+      chatRepository
+        .deleteOwnMessage(conversationId, messageId)
+        .onSuccess { _toastMessage.value = "Message deleted" }
+        .onFailure { err ->
+          _toastMessage.value = err.localizedMessage ?: "Could not delete message"
+        }
+    }
+  }
+
+  fun clearMyMessages(conversationId: String) {
+    viewModelScope.launch {
+      chatRepository
+        .clearMyMessagesInConversation(conversationId)
+        .onSuccess { count ->
+          _toastMessage.value =
+            if (count > 0) "Deleted $count sent message${if (count == 1) "" else "s"}"
+            else "No sent messages to delete"
+        }
+        .onFailure { err ->
+          _toastMessage.value = err.localizedMessage ?: "Could not clear messages"
+        }
     }
   }
 

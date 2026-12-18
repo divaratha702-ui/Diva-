@@ -6,9 +6,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -139,6 +142,7 @@ fun HomeScreen(
   adminReports: List<UserReport>,
   onOpenChat: (UserDirectory) -> Unit,
   onStartCall: (UserDirectory, CallType) -> Unit,
+  onClearMyMessages: (String) -> Unit = {},
   onUnblockUser: (String, String) -> Unit,
   onUpdateProfile: (String, String, String?, String, () -> Unit) -> Unit,
   onApproveUser: (String, Boolean) -> Unit,
@@ -321,6 +325,7 @@ fun HomeScreen(
                   blockedByMe = blocks.first,
                   onOpenSearchUsers = { showSearchUsersSheet = true },
                   onOpenChat = onOpenChat,
+                  onClearMyMessages = onClearMyMessages,
                   onOpenAdminConsole = if (isAdmin) ({ showAdminSheet = true }) else null,
                   adminBadgeCount = adminBadgeCount,
                 )
@@ -392,6 +397,7 @@ fun HomeScreen(
   }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatsInboxTab(
   currentUser: UserPrivate,
@@ -400,10 +406,12 @@ private fun ChatsInboxTab(
   blockedByMe: Set<String>,
   onOpenSearchUsers: () -> Unit,
   onOpenChat: (UserDirectory) -> Unit,
+  onClearMyMessages: (String) -> Unit,
   onOpenAdminConsole: (() -> Unit)?,
   adminBadgeCount: Int,
 ) {
   var filterQuery by remember { mutableStateOf("") }
+  var selectedConvForAction by remember { mutableStateOf<Pair<Conversation, UserDirectory>?>(null) }
 
   Column(modifier = Modifier.fillMaxSize()) {
     Row(
@@ -556,11 +564,17 @@ private fun ChatsInboxTab(
         items(filtered, key = { it.first.id }) { (conv, peer) ->
           val isBlocked = blockedByMe.contains(peer.uid)
           Surface(
-            onClick = { onOpenChat(peer) },
             shape = RoundedCornerShape(20.dp),
             color = Obsidian850,
             border = BorderStroke(1.dp, Obsidian700.copy(alpha = 0.7f)),
-            modifier = Modifier.fillMaxWidth().testTag("conversation_card_${peer.usernameLower}"),
+            modifier =
+              Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .combinedClickable(
+                  onClick = { onOpenChat(peer) },
+                  onLongClick = { selectedConvForAction = conv to peer },
+                )
+                .testTag("conversation_card_${peer.usernameLower}"),
           ) {
             Row(
               modifier = Modifier.padding(14.dp),
@@ -649,6 +663,39 @@ private fun ChatsInboxTab(
         }
       }
     }
+  }
+
+  val actionTarget = selectedConvForAction
+  if (actionTarget != null) {
+    val (conv, peer) = actionTarget
+    AlertDialog(
+      onDismissRequest = { selectedConvForAction = null },
+      containerColor = Obsidian850,
+      title = { Text("Chat with @${peer.username}") },
+      text = {
+        Text(
+          "Delete all messages you sent in this conversation? Messages sent by ${peer.displayName} will remain.",
+          color = TextSecondary,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            selectedConvForAction = null
+            onClearMyMessages(conv.id)
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = RoseAlert),
+          modifier = Modifier.testTag("inbox_clear_my_messages_button"),
+        ) {
+          Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Delete My Messages")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { selectedConvForAction = null }) { Text("Cancel") }
+      },
+    )
   }
 }
 

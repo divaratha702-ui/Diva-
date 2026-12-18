@@ -377,19 +377,94 @@ class ChatRepository(
   suspend fun deleteOwnMessage(conversationId: String, messageId: String): Result<Unit> {
     val path = "conversations/$conversationId/messages/$messageId"
     return try {
-      requireUserId()
-      db.collection("conversations")
-        .document(conversationId)
-        .collection("messages")
-        .document(messageId)
-        .delete()
-        .await()
+      val uid = requireUserId()
+      val convRef = db.collection("conversations").document(conversationId)
+      convRef.collection("messages").document(messageId).delete().await()
+      refreshConversationPreview(convRef, uid)
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.DELETE, path)
       Result.failure(e)
+    }
+  }
+
+  suspend fun clearMyMessagesInConversation(conversationId: String): Result<Int> {
+    val path = "conversations/$conversationId/messages"
+    return try {
+      val uid = requireUserId()
+      val convRef = db.collection("conversations").document(conversationId)
+      val snap =
+        convRef
+          .collection("messages")
+          .whereArrayContains("participantUids", uid)
+          .get()
+          .await()
+
+      val myDocs = snap.documents.filter { it.getString("senderId") == uid }
+      if (myDocs.isEmpty()) {
+        return Result.success(0)
+      }
+
+      myDocs.chunked(400).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { doc -> batch.delete(doc.reference) }
+        batch.commit().await()
+      }
+
+      refreshConversationPreview(convRef, uid)
+      Result.success(myDocs.size)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, path)
+      Result.failure(e)
+    }
+  }
+
+  private suspend fun refreshConversationPreview(
+    convRef: com.google.firebase.firestore.DocumentReference,
+    uid: String,
+  ) {
+    runCatching {
+      val remainingSnap =
+        convRef
+          .collection("messages")
+          .whereArrayContains("participantUids", uid)
+          .get()
+          .await()
+      val remainingMsgs =
+        remainingSnap.toObjects(
+          ChatMessage::class.java,
+          DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+        )
+      val latest = remainingMsgs.maxByOrNull { it.createdAt?.toDate()?.time ?: 0L }
+      val updates =
+        if (latest != null) {
+          val preview =
+            when (latest.messageType) {
+              MessageType.TEXT -> latest.text.trim().take(120)
+              MessageType.IMAGE -> "Photo"
+              MessageType.VOICE -> "Voice message"
+            }
+          mapOf(
+            "lastMessageText" to preview,
+            "lastMessageType" to latest.messageType.name,
+            "lastMessageSenderId" to latest.senderId,
+            "lastMessageAt" to (latest.createdAt ?: FieldValue.serverTimestamp()),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        } else {
+          mapOf(
+            "lastMessageText" to "",
+            "lastMessageType" to "NONE",
+            "lastMessageSenderId" to uid,
+            "lastMessageAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        }
+      convRef.update(updates).await()
     }
   }
 

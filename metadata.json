@@ -1,0 +1,6 @@
+{
+  "name": "Chatgram",
+  "description": "Private 1-to-1 messaging and voice/video calling Android app with admin-approved registration, real-time presence, media/voice notes, and user moderation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

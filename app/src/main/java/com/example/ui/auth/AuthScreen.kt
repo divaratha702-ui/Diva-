@@ -64,17 +64,21 @@ import com.example.ui.theme.ObsidianOutline
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.TextSecondary
 
+import kotlinx.coroutines.Job
+
 @Composable
 fun AuthScreen(onAuthSuccess: () -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val credentialManager = remember(context) {
-    runCatching { CredentialManager.create(context) }.getOrNull()
+    val host = context.findActivity() ?: context
+    runCatching { CredentialManager.create(host) }.getOrNull()
   }
 
   var isCheckingAuto by remember { mutableStateOf(credentialManager != null) }
   var isSigningIn by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
+  var autoSignInJob by remember { mutableStateOf<Job?>(null) }
 
   LaunchedEffect(credentialManager) {
     val cm = credentialManager
@@ -82,16 +86,17 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
       isCheckingAuto = false
       return@LaunchedEffect
     }
-    attemptAutoSignIn(
-      context = context,
-      credentialManager = cm,
-      onAuthSuccess = {
-        isCheckingAuto = false
-        onAuthSuccess()
-      },
-      onUnauthenticated = { isCheckingAuto = false },
-      scope = scope,
-    )
+    autoSignInJob =
+      attemptAutoSignIn(
+        context = context,
+        credentialManager = cm,
+        onAuthSuccess = {
+          isCheckingAuto = false
+          onAuthSuccess()
+        },
+        onUnauthenticated = { isCheckingAuto = false },
+        scope = scope,
+      )
   }
 
   Box(
@@ -233,6 +238,8 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
               errorMessage = "Google Credential Manager is unavailable on this device."
               return@Button
             }
+            val inFlightAutoJob = autoSignInJob
+            autoSignInJob = null
             errorMessage = null
             isCheckingAuto = false
             isSigningIn = true
@@ -249,6 +256,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
               },
               scope = scope,
               onAuthCancelled = { isSigningIn = false },
+              priorAutoSignInJob = inFlightAutoJob,
             )
           },
           enabled = !isSigningIn,

@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -51,19 +52,26 @@ class ChatgramViewModel(
   private val preferencesStore: ChatgramPreferencesStore? = null,
 ) : ViewModel() {
 
+  private data class ApprovedSessionKey(val uid: String, val role: UserRole)
+
+  private val _retryTrigger = MutableStateFlow(0)
+
   val userPrivateState: StateFlow<UiState<UserPrivate?>> =
-    authRepository
-      .observeUserPrivate(currentUserId)
-      .map<UserPrivate?, UiState<UserPrivate?>> { UiState.Success(it) }
-      .catch { error ->
-        val fsErr =
-          generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (fsErr == null && error is CancellationException) throw error
-        val root = fsErr ?: error
-        Log.w(TAG, "Error observing user profile", root)
-        emit(UiState.Error(root.message ?: "Failed to load profile"))
+    _retryTrigger
+      .flatMapLatest {
+        authRepository
+          .observeUserPrivate(currentUserId)
+          .map<UserPrivate?, UiState<UserPrivate?>> { UiState.Success(it) }
+          .catch { error ->
+            val fsErr =
+              generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsErr == null && error is CancellationException) throw error
+            val root = fsErr ?: error
+            Log.w(TAG, "Error observing user profile", root)
+            emit(UiState.Error(root.message ?: "Failed to load profile"))
+          }
       }
       .stateIn(
         scope = viewModelScope,
@@ -71,15 +79,19 @@ class ChatgramViewModel(
         initialValue = UiState.Loading,
       )
 
-  private val approvedUserFlow =
-    userPrivateState.map { state ->
-      (state as? UiState.Success)?.data?.takeIf { it.approvalEnum == ApprovalStatus.APPROVED }
-    }
+  private val approvedSessionKeyFlow =
+    userPrivateState
+      .map { state ->
+        (state as? UiState.Success)?.data
+          ?.takeIf { it.approvalEnum == ApprovalStatus.APPROVED }
+          ?.let { ApprovedSessionKey(it.uid, it.roleEnum) }
+      }
+      .distinctUntilChanged()
 
   val approvedUsers: StateFlow<List<UserDirectory>> =
-    approvedUserFlow
-      .flatMapLatest { user ->
-        if (user == null) flowOf(emptyList())
+    approvedSessionKeyFlow
+      .flatMapLatest { key ->
+        if (key == null) flowOf(emptyList())
         else chatRepository.observeApprovedUsers().catch { emit(emptyList()) }
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -93,12 +105,11 @@ class ChatgramViewModel(
         initialValue = UserLocalPreferences(loaded = preferencesStore == null),
       )
 
+  private val _rawConversations = MutableStateFlow<List<Conversation>?>(null)
+
   private val rawConversations: StateFlow<List<Conversation>> =
-    approvedUserFlow
-      .flatMapLatest { user ->
-        if (user == null) flowOf(emptyList())
-        else chatRepository.observeConversations(currentUserId).catch { emit(emptyList()) }
-      }
+    _rawConversations
+      .map { it ?: emptyList() }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
   val conversations: StateFlow<List<Conversation>> =
@@ -119,9 +130,9 @@ class ChatgramViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
   val blocksState: StateFlow<Pair<Set<String>, Set<String>>> =
-    approvedUserFlow
-      .flatMapLatest { user ->
-        if (user == null) flowOf(emptySet<String>() to emptySet())
+    approvedSessionKeyFlow
+      .flatMapLatest { key ->
+        if (key == null) flowOf(emptySet<String>() to emptySet())
         else chatRepository.observeBlocks(currentUserId).catch { emit(emptySet<String>() to emptySet()) }
       }
       .stateIn(
@@ -131,9 +142,9 @@ class ChatgramViewModel(
       )
 
   private val rawCalls: StateFlow<List<CallSession>> =
-    approvedUserFlow
-      .flatMapLatest { user ->
-        if (user == null) flowOf(emptyList())
+    approvedSessionKeyFlow
+      .flatMapLatest { key ->
+        if (key == null) flowOf(emptyList())
         else callRepository.observeCalls(currentUserId).catch { emit(emptyList()) }
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -145,17 +156,17 @@ class ChatgramViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
   val adminDirectoryUsers: StateFlow<List<UserDirectory>> =
-    approvedUserFlow
-      .flatMapLatest { user ->
-        if (user == null || user.roleEnum != UserRole.ADMIN) flowOf(emptyList())
+    approvedSessionKeyFlow
+      .flatMapLatest { key ->
+        if (key == null || key.role != UserRole.ADMIN) flowOf(emptyList())
         else authRepository.observeAdminDirectoryUsers().catch { emit(emptyList()) }
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
   val adminReports: StateFlow<List<UserReport>> =
-    approvedUserFlow
-      .flatMapLatest { user ->
-        if (user == null || user.roleEnum != UserRole.ADMIN) flowOf(emptyList())
+    approvedSessionKeyFlow
+      .flatMapLatest { key ->
+        if (key == null || key.role != UserRole.ADMIN) flowOf(emptyList())
         else authRepository.observeAdminReports().catch { emit(emptyList()) }
       }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
@@ -247,8 +258,10 @@ class ChatgramViewModel(
 
   private val _isAppInForeground = MutableStateFlow(true)
   private var initialLockEvaluated = false
+  private var lastSentPresence: Boolean? = null
   private var hasMessageBaseline = false
   private val lastKnownConvTimestamps = mutableMapOf<String, Long>()
+  private val deliveredCheckTimestamps = mutableMapOf<String, Long>()
   private var lastNotifiedRingingCallId: String? = null
 
   private var callIceJob: Job? = null
@@ -269,19 +282,23 @@ class ChatgramViewModel(
     }
 
     viewModelScope.launch {
-      approvedUserFlow.collect { user ->
-        if (user != null && _isSessionUnlocked.value && _isAppInForeground.value) {
-          authRepository.updatePresence(currentUserId, true)
+      approvedSessionKeyFlow.collect { key ->
+        if (key != null) {
+          setPresence(true)
+        } else {
+          lastSentPresence = null
         }
       }
     }
 
     viewModelScope.launch {
-      approvedUserFlow
-        .flatMapLatest { user ->
-          if (user == null) {
+      approvedSessionKeyFlow
+        .flatMapLatest { key ->
+          if (key == null) {
             hasMessageBaseline = false
             lastKnownConvTimestamps.clear()
+            deliveredCheckTimestamps.clear()
+            _rawConversations.value = null
             flowOf<List<Conversation>?>(null)
           } else {
             chatRepository
@@ -292,6 +309,7 @@ class ChatgramViewModel(
         }
         .collect { convList ->
           if (convList == null) return@collect
+          _rawConversations.value = convList
 
           if (!hasMessageBaseline) {
             convList.forEach { conv ->
@@ -337,10 +355,17 @@ class ChatgramViewModel(
           if (_isSessionUnlocked.value) {
             convList
               .filter {
-                it.lastMessageSenderId != currentUserId && it.lastMessageSenderId.isNotBlank()
+                it.lastMessageSenderId != currentUserId &&
+                  it.lastMessageSenderId.isNotBlank() &&
+                  it.lastMessageType != "NONE"
               }
               .forEach { conv ->
-                launch { chatRepository.markConversationDelivered(conv.id) }
+                val currentTsMs = conv.lastMessageAt?.toDate()?.time ?: 0L
+                val lastCheckedMs = deliveredCheckTimestamps[conv.id] ?: -1L
+                if (currentTsMs > lastCheckedMs) {
+                  deliveredCheckTimestamps[conv.id] = currentTsMs
+                  launch { chatRepository.markConversationDelivered(conv.id) }
+                }
               }
           }
         }
@@ -398,9 +423,25 @@ class ChatgramViewModel(
     _toastMessage.value = message
   }
 
+  fun retryLoadProfile() {
+    lastSentPresence = null
+    _retryTrigger.value += 1
+  }
+
   fun setPresence(online: Boolean) {
-    if (!_isSessionUnlocked.value && online) return
-    viewModelScope.launch { authRepository.updatePresence(currentUserId, online) }
+    if (online && (!_isSessionUnlocked.value || !_isAppInForeground.value)) return
+    if (online && (userPrivateState.value as? UiState.Success)?.data == null) return
+    if (lastSentPresence == online) return
+    lastSentPresence = online
+    viewModelScope.launch {
+      authRepository
+        .updatePresence(currentUserId, online)
+        .onFailure {
+          if (lastSentPresence == online) {
+            lastSentPresence = null
+          }
+        }
+    }
   }
 
   fun openConversationWithPeer(peerUid: String, onOpened: (String) -> Unit) {

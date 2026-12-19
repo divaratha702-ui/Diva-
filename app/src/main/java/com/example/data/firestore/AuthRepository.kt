@@ -271,8 +271,6 @@ class AuthRepository(
     return try {
       val currentUid = auth.currentUser?.uid ?: return Result.success(Unit)
       if (currentUid != uid) return Result.success(Unit)
-      val userSnap = db.collection("users").document(uid).get().await()
-      if (!userSnap.exists()) return Result.success(Unit)
 
       val updates =
         mapOf(

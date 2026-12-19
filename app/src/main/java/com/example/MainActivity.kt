@@ -10,21 +10,38 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,7 +86,10 @@ import com.example.ui.chat.ChatScreen
 import com.example.ui.home.ChatgramViewModel
 import com.example.ui.home.HomeScreen
 import com.example.ui.theme.Amethyst400
+import com.example.ui.theme.Amethyst500
+import com.example.ui.theme.Obsidian850
 import com.example.ui.theme.Obsidian950
+import com.example.ui.theme.ObsidianOutline
 import com.example.ui.theme.ChatgramTheme
 import com.example.ui.theme.RoseAlert
 import com.example.ui.theme.TextSecondary
@@ -348,8 +368,70 @@ private fun AuthenticatedChatgramRoot(
         }
       }
       is UiState.Error -> {
+        val isQuotaError =
+          state.message.contains("RESOURCE_EXHAUSTED", ignoreCase = true) ||
+            state.message.contains("Quota exceeded", ignoreCase = true)
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-          Text(text = state.message, color = RoseAlert)
+          Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Obsidian850,
+            border = BorderStroke(1.dp, ObsidianOutline),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(24.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.CloudOff,
+                contentDescription = null,
+                tint = RoseAlert,
+                modifier = Modifier.size(40.dp),
+              )
+              Text(
+                text = if (isQuotaError) "Daily Database Limit Reached" else "Could Not Load Profile",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+              )
+              Text(
+                text =
+                  if (isQuotaError) {
+                    "Today's free database limit has been used up. Please wait until it resets tomorrow, or try again later."
+                  } else {
+                    state.message
+                  },
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+              )
+              Spacer(modifier = Modifier.height(4.dp))
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                OutlinedButton(
+                  onClick = handleSignOut,
+                  shape = RoundedCornerShape(14.dp),
+                  border = BorderStroke(1.dp, ObsidianOutline),
+                  modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                ) {
+                  Text("Sign Out", color = TextSecondary)
+                }
+                Button(
+                  onClick = { vm.retryLoadProfile() },
+                  shape = RoundedCornerShape(14.dp),
+                  colors = ButtonDefaults.buttonColors(containerColor = Amethyst500),
+                  modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                ) {
+                  Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text("Retry")
+                }
+              }
+            }
+          }
         }
       }
       is UiState.Success -> {
